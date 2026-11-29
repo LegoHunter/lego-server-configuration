@@ -192,6 +192,46 @@ serverFiles:
                 lego_wooden_toys.capture.result and in GET /internal/catalog-capture/lego-wooden-toys.
                 Runbook: lego-data-ingress/runbook.md
 
+      # The load of a captured catalog into the database (lego-data-ingress, HOMELAB-165). A load
+      # starts when a capture file arrives in the uploads bucket, with nobody watching. The gauges
+      # describe the last load, and reset to 0 when the pod restarts.
+      # What to do: lego-data-ingress/runbook.md, section "LEGO wooden toys catalog load".
+      - name: catalog-load
+        rules:
+          # The capture file was rejected (unreadable, not a capture the load reads, or its entries
+          # could not be queued), or the pod restarted during the load and the report is partial.
+          - alert: CatalogLoadFailed
+            expr: max by (namespace, source) (catalog_load_last_run_failed) == 1
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: A catalog load was rejected or is incomplete
+              description: >-
+                {{ $labels.namespace }}: the last load of {{ $labels.source }} was rejected or did not
+                handle every entry. The reason is in the log line lego_wooden_toys.load.result and in
+                GET /internal/catalog-load/lego-wooden-toys. Write the capture file again (capture
+                endpoint with apply=true and force=true) once the cause is known.
+                Runbook: lego-data-ingress/runbook.md
+
+          # The last load finished, and it rejected entries or pictures, or found stored entries
+          # the capture no longer lists (missing; they are kept).
+          - alert: CatalogLoadNeedsAttention
+            expr: >-
+              max by (namespace, source, result) (catalog_load_entries_current{result=~"rejected|missing"}) > 0
+              or
+              max by (namespace, source, result) (label_replace(catalog_load_pictures_current{result="rejected"}, "result", "rejected_pictures", "result", ".*")) > 0
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: A catalog load reported entries or pictures to look at
+              description: >-
+                {{ $labels.namespace }}: the last load of {{ $labels.source }} reported {{ $value }}
+                {{ $labels.result }}. Each one is listed with its reason in the log line
+                lego_wooden_toys.load.result and in GET /internal/catalog-load/lego-wooden-toys.
+                Runbook: lego-data-ingress/runbook.md
+
       - name: mysql-backup
         rules:
           # The nightly dump (CronJob mysql-backup/mysql-backup, 03:00 Eastern) reports each schema
