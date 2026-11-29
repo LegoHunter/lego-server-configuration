@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Creates the Git tag and GitHub Release for one PROD release of an LCMS service (HOMELAB-127).
+# Creates the Git tag and GitHub Release for one PROD release of an LCMS service (HOMELAB-127), or
+# for one release of an LCMS library (HOMELAB-180, RELEASE_KIND=library).
 #
 # Called by the prod-release job of ../workflows/k8s-service-pipeline.yml after deploy-prod and its
 # smoke check succeeded. Can also be run by hand from a full clone of the service repository, for
@@ -9,10 +10,12 @@
 #   1. "Tickets in this release": every Jira key found in the SUBJECTS of the commits since the
 #      previous release tag, with the ticket's type, summary and status, read from Jira. Commit
 #      bodies are ignored on purpose: they may name keys only as examples.
-#   2. "Image": the Quay image and digest that PROD runs.
+#   2. "Image": the Quay image and digest that PROD runs. For a library: "Maven", the coordinates
+#      of every module that was published.
 #   3. GitHub's generated notes: every pull request merged since the previous release tag.
 #
 # Tag scheme: vYYYY.MM.DD (America/New_York date), then vYYYY.MM.DD.2, .3 for more releases that day.
+# A library passes its own tag in TAG: v<version>, for example v1.1.0.
 # The tag is created on the develop -> main merge commit. Nothing is committed to any branch:
 # prod-promote refuses a main whose tree differs from develop, so a commit to main (for example a
 # CHANGELOG.md) would block the next release.
@@ -22,7 +25,10 @@
 #
 # Environment:
 #   REPO               owner/name of the service repository (required)
-#   APP                service name, also the Quay repository name (required)
+#   APP                service name, also the Quay repository name (required); for a library, its name
+#   RELEASE_KIND       service (default) or library
+#   TAG                library only (required there): the tag to create, v<version>
+#   COORDINATES        library only: the published modules, one groupId:artifactId:version per line
 #   MAIN_SHA           the develop -> main merge commit being released (required)
 #   IMAGE_DIGEST       sha256:... digest PROD runs (optional; looked up from Quay prod-<MAIN_SHA> if empty)
 #   GH_TOKEN           token with contents:write on REPO (required unless DRY_RUN)
@@ -41,6 +47,14 @@ JIRA_SITE="${JIRA_SITE:-https://vattima.atlassian.net}"
 JIRA_PROJECT_KEY="${JIRA_PROJECT_KEY:-HOMELAB}"
 DRY_RUN="${DRY_RUN:-false}"
 IMAGE_DIGEST="${IMAGE_DIGEST:-}"
+RELEASE_KIND="${RELEASE_KIND:-service}"
+TAG="${TAG:-}"
+COORDINATES="${COORDINATES:-}"
+case "$RELEASE_KIND" in
+  service) ;;
+  library) : "${TAG:?TAG is required for a library release}" ;;
+  *) echo "::error::Unknown RELEASE_KIND '$RELEASE_KIND' (service or library)."; exit 1 ;;
+esac
 
 warn() { echo "::warning title=Release notes::$*"; }
 summary() { [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "$*" >> "$GITHUB_STEP_SUMMARY" || true; }
@@ -50,7 +64,8 @@ trap 'rm -rf "$work"' EXIT
 
 git cat-file -e "$MAIN_SHA^{commit}" 2>/dev/null || { echo "::error::$MAIN_SHA is not in this clone (fetch the full history and tags first)."; exit 1; }
 
-tag_pattern='^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'
+# Date tags of services (v2026.11.26, v2026.11.26.2) and version tags of libraries (v1.1.0).
+tag_pattern='^v[0-9]+(\.[0-9]+)+$'
 
 # A re-run of the job for a release that already has its tag and Release: nothing to do.
 existing=$(git tag --points-at "$MAIN_SHA" | grep -E "$tag_pattern" | head -n1 || true)
@@ -70,6 +85,9 @@ fi
 # This release's tag.
 if [ -n "$existing" ]; then
   tag="$existing"   # tag exists but its Release does not (an earlier run stopped half-way)
+elif [ -n "$TAG" ]; then
+  [[ "$TAG" =~ $tag_pattern ]] || { echo "::error::TAG '$TAG' is not a release tag (v<version>)."; exit 1; }
+  tag="$TAG"
 else
   base="v$(TZ=America/New_York date +%Y.%m.%d)"
   tag="$base"; n=1
@@ -82,7 +100,7 @@ fi
 # The develop commit DEV built: the merge commit's second parent.
 develop_sha=$(git rev-parse -q --verify "$MAIN_SHA^2" 2>/dev/null || true)
 
-if [ -z "$IMAGE_DIGEST" ]; then
+if [ "$RELEASE_KIND" = service ] && [ -z "$IMAGE_DIGEST" ]; then
   IMAGE_DIGEST=$(curl -fsS --max-time 15 \
     "https://quay.io/api/v1/repository/tvattima/$APP/tag/?specificTag=prod-$MAIN_SHA&onlyActiveTags=true" \
     | jq -r '.tags[0].manifest_digest // empty' 2>/dev/null || true)
@@ -172,15 +190,28 @@ if [ "$jira_ok" != true ] && [ "$key_count" -gt 0 ]; then
   } > "$tickets_md"
 fi
 
-# ---- 2. Image --------------------------------------------------------------------------------
+# ---- 2. Image (service) or Maven coordinates (library) ---------------------------------------
 notes="$work/notes.md"
 {
   cat "$tickets_md"
-  echo "## Image"
-  echo
-  echo "- \`quay.io/tvattima/$APP:prod-$MAIN_SHA\`"
-  [ -n "$IMAGE_DIGEST" ] && echo "- Digest \`$IMAGE_DIGEST\` (the image DEV ran; PROD does not rebuild)"
-  [ -n "$develop_sha" ] && echo "- Released \`develop\` commit \`$develop_sha\` as \`main\` merge commit \`$MAIN_SHA\`"
+  if [ "$RELEASE_KIND" = library ]; then
+    echo "## Maven"
+    echo
+    echo "Published to GitHub Packages (\`https://maven.pkg.github.com/$REPO\`):"
+    echo
+    if [ -n "$COORDINATES" ]; then
+      echo "$COORDINATES" | sed '/^$/d; s/^/- `/; s/$/`/'
+    else
+      echo "- version \`${tag#v}\`"
+    fi
+    [ -n "$develop_sha" ] && echo "- Released commit \`$develop_sha\` as \`main\` merge commit \`$MAIN_SHA\`"
+  else
+    echo "## Image"
+    echo
+    echo "- \`quay.io/tvattima/$APP:prod-$MAIN_SHA\`"
+    [ -n "$IMAGE_DIGEST" ] && echo "- Digest \`$IMAGE_DIGEST\` (the image DEV ran; PROD does not rebuild)"
+    [ -n "$develop_sha" ] && echo "- Released \`develop\` commit \`$develop_sha\` as \`main\` merge commit \`$MAIN_SHA\`"
+  fi
   echo
 } > "$notes"
 
