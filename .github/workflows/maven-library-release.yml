@@ -1,0 +1,237 @@
+name: Maven library release
+
+# Shared release pipeline for LCMS Maven libraries (HOMELAB-180). A library that services ship to
+# PROD calls it from .github/workflows/release.yml, next to its build-test-deploy.yml (the SNAPSHOT
+# pipeline, maven-library-pipeline.yml, which is unchanged). See ../../new-service-repo/README.md
+# ("Library releases") for the caller template and the release procedure.
+#
+# Why: a PROD deployment is built only on release versions of the LCMS libraries, never on a
+# SNAPSHOT. develop keeps its SNAPSHOT version; a release is cut on a branch:
+#
+#   release/<JIRA key>-<version>   cut from develop by ../scripts/release-prepare.sh; one commit sets
+#                                  the library's version (all modules) and its LCMS dependencies to
+#                                  release versions.
+#   pull request into main         merged with a merge commit.
+#   backmerge/<JIRA key>-<version> ../scripts/release-backmerge.sh: main merged back into develop,
+#                                  with the next SNAPSHOT version.
+#
+# What runs on each event (the caller passes its own push event through):
+#   push to release/**   Release check: the tests and the release gate (../scripts/snapshot-gate.sh:
+#                        no -SNAPSHOT in any pom.xml or resolved dependency), and the version must
+#                        not have a tag yet. Publishes nothing.
+#   push to main         Publish release: pauses for the owner's approval (the protected `release`
+#                        GitHub Environment), repeats the gate, then publishes the version to GitHub
+#                        Packages. Release notes: tags the main commit v<version> and creates the
+#                        GitHub Release (Jira tickets from the commit subjects, the Maven
+#                        coordinates, the merged pull requests; ../scripts/prod-release.sh).
+#
+# A release version is published once. GitHub Packages refuses a second publish of the same version,
+# and the release check refuses a version that already has its tag.
+#
+# Permissions: the caller grants contents:write and packages:write as the upper bound; each job
+# narrows it. Only "Release notes" has contents:write, only "Publish release" has packages:write.
+#
+# Callers reference this file at @develop. To trial a change, point one library's release.yml at
+# this repo's feature branch.
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        description: JDK used by CI. Keep it in step with java.version in pom.xml.
+        required: false
+        type: string
+        default: '21'
+      jira-user-email:
+        description: Atlassian account that JIRA_API_TOKEN belongs to (the JIRA_USER_EMAIL variable). Used only for the Release notes.
+        required: false
+        type: string
+        default: ''
+    secrets:
+      JIRA_API_TOKEN:
+        description: Read-only (scoped) Atlassian API token for the "Tickets in this release" section. Optional; without it the Release has no ticket section.
+        required: false
+
+jobs:
+  release-check:
+    name: Release check
+    # Every push to a release branch: tests against release versions, and the gate. The pull request
+    # into main shows this job's result, because it runs on the pull request's head commit.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the release scripts
+        # The same commit of this repository as the pipeline file the caller uses, so a pipeline
+        # trialled from a feature branch also runs that branch's scripts.
+        uses: actions/checkout@v4
+        with:
+          repository: LegoHunter/lego-server-configuration
+          ref: ${{ github.job_workflow_sha || 'develop' }}
+          path: .lcms-pipeline
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: temurin
+          cache: maven
+      - name: Release gate (tests, no SNAPSHOT version)
+        run: bash .lcms-pipeline/.github/scripts/snapshot-gate.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the version is not released yet
+        run: |
+          set -euo pipefail
+          version=$(mvn --batch-mode -q -N help:evaluate -Dexpression=project.version -DforceStdout)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "::error title=Version already released::The tag v$version exists, so version $version was released before. A release version is published once: release a higher version."
+            exit 1
+          fi
+          echo "Version $version has no tag yet." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-publish:
+    name: Publish release
+    # The push of the release -> main merge commit. The approval: this is the only job that names
+    # the protected `release` Environment, so the run pauses here until the owner approves, before
+    # anything is published. Rejecting it publishes nothing.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: release
+    concurrency:
+      group: library-release-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.project.outputs.version }}
+      coordinates: ${{ steps.project.outputs.coordinates }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      MAIN_SHA: ${{ github.sha }}
+    steps:
+      - name: Check the release Environment is protected
+        # GitHub silently creates an unprotected Environment when a job names one that does not
+        # exist, and then runs this job with no approval. Refuse to release in that case.
+        run: |
+          set -euo pipefail
+          if ! env_json=$(gh api "repos/$REPO/environments/release"); then
+            echo "::error title=Release refused::Could not read the release Environment of $REPO."
+            exit 1
+          fi
+          reviewers=$(jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' <<<"$env_json")
+          branch_policy=$(jq -c '.deployment_branch_policy' <<<"$env_json")
+          if [ "$reviewers" = 0 ] || [ "$branch_policy" = null ]; then
+            echo "::error title=Release refused::The release Environment of $REPO has no required reviewer or no deployment branch rule, so this release was not approved. Configure it as in new-service-repo/README.md (lego-server-configuration), then re-run this job."
+            exit 1
+          fi
+          echo "release Environment: $reviewers required-reviewer rule(s), deployment branches $branch_policy."
+      - name: Check main was released from a release branch
+        # A release is the merge of a release branch into main (merge commit, not squash or rebase):
+        # the release notes and the back-merge rely on the merge commit's two parents.
+        run: |
+          set -euo pipefail
+          parents=$(gh api "repos/$REPO/commits/$MAIN_SHA" --jq '[.parents[].sha] | join(" ")')
+          read -r -a parent <<<"$parents"
+          if [ "${#parent[@]}" -ne 2 ]; then
+            echo "::error title=Release refused::main $MAIN_SHA has ${#parent[@]} parent(s) ($parents), so it is not the merge of a release branch into main. Release only by merging a release/* pull request into main with a merge commit."
+            exit 1
+          fi
+          echo "Releasing ${parent[1]} as main $MAIN_SHA."
+      - uses: actions/checkout@v4
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          repository: LegoHunter/lego-server-configuration
+          ref: ${{ github.job_workflow_sha || 'develop' }}
+          path: .lcms-pipeline
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: temurin
+          cache: maven
+      - name: Release gate (tests, no SNAPSHOT version)
+        run: bash .lcms-pipeline/.github/scripts/snapshot-gate.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Read the version and the modules
+        id: project
+        run: |
+          set -euo pipefail
+          version=$(mvn --batch-mode -q -N help:evaluate -Dexpression=project.version -DforceStdout)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "::error title=Version already released::The tag v$version exists, so version $version was released before. Nothing was published."
+            exit 1
+          fi
+          # Every module that is published: groupId:artifactId:version, one per line. "package" in
+          # the same run, so a module can resolve its sibling modules, which are not published yet.
+          mvn --batch-mode -q -DskipTests package exec:exec -Dexec.executable=echo \
+            -Dexec.args='COORD ${project.groupId}:${project.artifactId}:${project.version}' \
+            | sed -n 's/^COORD //p' > coordinates.txt
+          cat coordinates.txt
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo 'coordinates<<LCMS_EOF'
+            cat coordinates.txt
+            echo 'LCMS_EOF'
+          } >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Maven deploy (release)
+        # The gate step just ran the tests on this commit, so they are not run a second time.
+        # deployAtEnd: all modules are built before the first one is uploaded, so a build failure in
+        # a later module cannot leave a release half published.
+        run: mvn --batch-mode deploy -DskipTests -DdeployAtEnd=true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Summary
+        run: |
+          {
+            echo "Published version ${{ steps.project.outputs.version }} to GitHub Packages:"
+            sed 's/^/- `/; s/$/`/' coordinates.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release-notes:
+    name: Release notes
+    # After the publish: tag the main merge commit v<version> and create its GitHub Release. Jira
+    # problems never fail this job (the Release is created without the ticket section and a warning
+    # shows); the version is already published by the time it runs either way.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: release-publish
+    concurrency:
+      group: library-release-notes-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the library (full history and tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          repository: LegoHunter/lego-server-configuration
+          ref: ${{ github.job_workflow_sha || 'develop' }}
+          path: .lcms-pipeline
+          sparse-checkout: .github/scripts
+      - name: Tag and create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          APP: ${{ github.event.repository.name }}
+          MAIN_SHA: ${{ github.sha }}
+          RELEASE_KIND: library
+          TAG: v${{ needs.release-publish.outputs.version }}
+          COORDINATES: ${{ needs.release-publish.outputs.coordinates }}
+          JIRA_USER_EMAIL: ${{ inputs.jira-user-email }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: bash .lcms-pipeline/.github/scripts/prod-release.sh

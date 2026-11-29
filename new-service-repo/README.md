@@ -396,7 +396,9 @@ environments: they publish a `-SNAPSHOT` of the version in their `pom.xml`.
 | PR -> `develop` | `mvn verify` only, on the branch merged with the latest `develop`; nothing is published |
 | push to `develop` (a merge) | `mvn deploy` from `develop`, so the published SNAPSHOT returns to the merged code |
 
-The latest push to any of those branches wins the SNAPSHOT. `main`/`master` pushes publish nothing.
+The latest push to any of those branches wins the SNAPSHOT. This pipeline publishes nothing from
+`main`/`master`; release versions come from the release pipeline, see
+[Library releases](#library-releases-homelab-180).
 Docs-only pushes and PRs (`*.md`, `docs/**`, `LICENSE`) skip tests and publishing, and publishes
 run one at a time per branch.
 
@@ -440,3 +442,93 @@ jobs:
 The pipeline itself is [../.github/workflows/maven-library-pipeline.yml](../.github/workflows/maven-library-pipeline.yml).
 Trial a change the same way as the service pipeline: point one library's feature branch at
 `...maven-library-pipeline.yml@feature/<branch>` and switch back to `@develop` before merging.
+
+### Library releases (HOMELAB-180)
+
+A PROD deployment is built only on **release versions** of the LCMS libraries, never on a SNAPSHOT.
+`develop` and DEV stay on SNAPSHOTs. So the libraries that services ship to PROD also publish
+release versions: lego-data, lego-imaging, bricklink-rest, bricklink-ajax and shipstation-rest.
+The other libraries publish SNAPSHOTs only and need none of this.
+
+A release is cut on a branch, published from `main` after an approval, and then merged back:
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| 1. Release ticket | by hand | One Jira ticket per release, or per release train when related libraries and services go to PROD together. Assignee Claude, reporter the owner. Its key names the branches, commits and pull requests. |
+| 2. Prepare | `release-prepare.sh <key>` | Cuts `release/<key>-<version>` from `develop`. One commit turns every `X.Y.Z-SNAPSHOT` in the POMs into `X.Y.Z`: the library's own version (all modules) and its LCMS dependencies. |
+| 3. Release check | push to `release/**` | The tests, then the release gate: no `-SNAPSHOT` in any `pom.xml` or resolved dependency. Refuses a version that already has its tag. Publishes nothing. |
+| 4. Pull request into `main` | by hand | Titled `<key>: Release <library> <version>`. Merge with **Create a merge commit**, not squash or rebase. |
+| 5. Publish | push to `main` | Pauses for the approval of the `release` Environment. Then repeats the gate and publishes the version to GitHub Packages. |
+| 6. Release notes | after the publish | Tags the `main` commit `v<version>` and creates the GitHub Release: the Jira tickets from the commit subjects since the previous tag, the Maven coordinates of every module, GitHub's list of pull requests. |
+| 7. Back-merge | `release-backmerge.sh <key>` | Branch `backmerge/<key>-<version>`: `main` merged back into `develop`, then the POMs return to SNAPSHOTs with the library's version moved to the next one (`1.1.0` -> `1.1.1-SNAPSHOT`, or `--next`). Pull request into `develop`; its merge publishes the new SNAPSHOT. |
+| 8. Consumers | by hand | Every consumer still on `X.Y.Z-SNAPSHOT` now builds against a SNAPSHOT nobody publishes any more. Move their `develop` to the new SNAPSHOT. |
+
+Rules:
+
+- **Versions** are semantic (`1.1.0`); the tag is `v1.1.0`.
+- **A release version is published once.** GitHub Packages refuses a second publish of the same
+  version. If a publish stops half-way (some modules uploaded), delete those package versions in
+  GitHub before re-running the job.
+- **Order:** release a library before the libraries and services that depend on it (lego-data before
+  lego-imaging).
+- **The back-merge is not optional.** Without it the next release branch conflicts with `main` in
+  every `pom.xml`.
+- **A branch on `feature/**` or `develop` with a non-SNAPSHOT version is refused** by the SNAPSHOT
+  pipeline, so a release version cannot be published or overwritten from there.
+
+The scripts are in [../.github/scripts](../.github/scripts): `release-prepare.sh`,
+`release-backmerge.sh` and the gate, `snapshot-gate.sh`. Run them from the root of a clean clone of
+the library, for example
+`bash ../lego-server-configuration/.github/scripts/release-prepare.sh HOMELAB-190`. They are run by
+hand, not by a workflow: a branch pushed with a workflow's own token does not start other workflows,
+so the release check would not run.
+
+**One-time setup of a library** (repository admin):
+
+```bash
+repo=LegoHunter/<library>
+# 1. A main branch, if the library has none: start it at the current develop.
+gh api -X POST repos/$repo/git/refs -f ref=refs/heads/main \
+  -f sha=$(gh api repos/$repo/git/ref/heads/develop --jq .object.sha)
+# 2. The release Environment: the owner approves each release, from main only.
+owner_id=$(gh api users/tvattima --jq .id)
+gh api -X PUT repos/$repo/environments/release --input - <<EOF
+{"prevent_self_review": false,
+ "reviewers": [{"type": "User", "id": $owner_id}],
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/$repo/environments/release/deployment-branch-policies -f name=main -f type=branch
+```
+
+The release job refuses to run if `release` has no required reviewer or no branch rule. The Jira
+settings (`JIRA_USER_EMAIL` variable, `JIRA_API_TOKEN` secret) and the `HOMELAB-` autolink are the
+same as for services; see [Releases](#releases-homelab-127).
+
+Then add `.github/workflows/release.yml`, next to `build-test-deploy.yml`:
+
+```yaml
+name: Release
+
+on:
+  push:
+    branches:
+      - 'release/**'
+      - main
+
+# Upper bound for the shared pipeline's jobs (each job narrows it further). contents:write is used
+# only by the job that tags the release and creates its GitHub Release.
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    uses: LegoHunter/lego-server-configuration/.github/workflows/maven-library-release.yml@develop
+    with:
+      java-version: '21'
+      jira-user-email: ${{ vars.JIRA_USER_EMAIL }}
+    secrets:
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+```
+
+The pipeline itself is [../.github/workflows/maven-library-release.yml](../.github/workflows/maven-library-release.yml).
