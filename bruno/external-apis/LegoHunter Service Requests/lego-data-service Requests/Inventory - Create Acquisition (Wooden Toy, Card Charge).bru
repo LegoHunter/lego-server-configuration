@@ -1,0 +1,86 @@
+meta {
+  name: Inventory - Create Acquisition (Wooden Toy, Card Charge)
+  type: http
+  seq: 43
+}
+
+post {
+  url: {{lego_data_service_base_url}}/api/v1/inventory
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "transactionDate": "2026-11-23",
+    "fromPartyId": 218,
+    "toPartyId": 1,
+    "transactionPlatformName": "Svendborg Auktionerne ApS",
+    "notes": "Example: a wooden toy won at a Danish auction, charged to a credit card.",
+    "inventoryItems": [
+      {
+        "catalogServiceCode": "LEGO",
+        "itemNumber": "330-train-1943",
+        "description": "Train",
+        "boxNumber": 999,
+        "newOrUsed": "U",
+        "completeness": "C",
+        "sealed": false,
+        "builtOnce": true,
+        "itemConditionCode": "G",
+        "boxConditionCode": "MS",
+        "instructionsConditionCode": "NA",
+        "transactionTypeCode": "A",
+        "costs": [
+          { "costTypeCode": "PRICE", "amount": 5600, "currencyCode": "DKK", "notes": "Hammer price" },
+          { "costTypeCode": "FEE", "amount": 1120, "currencyCode": "DKK", "notes": "Buyer's fee" }
+        ],
+        "forSale": false,
+        "quantity": 1,
+        "active": true
+      }
+    ],
+    "costs": [
+      { "costTypeCode": "SHIPPING", "amount": 1000, "currencyCode": "DKK", "notes": "Shipping from Denmark" },
+      { "costTypeCode": "FEE", "amount": 29.61, "currencyCode": "USD", "notes": "Bank's foreign transaction fee" }
+    ],
+    "payments": [
+      {
+        "paymentDate": "2026-11-25",
+        "currencyCode": "USD",
+        "sellerCurrencyCode": "DKK",
+        "amount": 987.32,
+        "sellerAmount": 7720.00,
+        "paymentPlatformName": "Credit Card",
+        "paymentPlatformTransactionId": "<card charge reference>"
+      },
+      {
+        "paymentDate": "2026-11-26",
+        "currencyCode": "USD",
+        "sellerCurrencyCode": "USD",
+        "amount": 29.61,
+        "paymentPlatformName": "Credit Card",
+        "paymentPlatformTransactionId": "<fee charge reference>"
+      }
+    ]
+  }
+}
+
+docs {
+  A LEGO wooden toy bought in another currency and paid by card (HOMELAB-163, HOMELAB-185).
+
+  The item:
+  - catalogServiceCode LEGO and itemNumber name the wooden toys catalog entry by its key, not by its Product Number.
+    Find the key with "Items - Search LEGO Wooden Toys".
+  - secondaryBricklinkItemNumber (optional) adds the BrickLink item of the same toy as a second catalog link.
+    It must exist in the BrickLink catalog copy.
+
+  The payments:
+  - A card statement shows two amounts, not a rate: 987.32 USD charged for 7,720.00 DKK. Send them as amount and
+    sellerAmount; the service computes exchangeRate (7.81915) and stores both.
+  - A second charge on another day is another payment with its own amounts. Rates may differ between payments.
+  - The bank's fee is a FEE cost in USD plus a payment made and received in USD. That payment needs no
+    exchangeRate and no sellerAmount.
+  - Payments must equal costs in USD. The DKK costs are converted at the effective rate of the payments:
+    7,720 DKK settled / 987.32 USD paid.
+}
