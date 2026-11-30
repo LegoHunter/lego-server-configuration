@@ -1,0 +1,26 @@
+meta {
+  name: Items - Search LEGO Wooden Toys
+  type: http
+  seq: 44
+}
+
+get {
+  url: {{lego_data_service_base_url}}/api/v1/items/lego-wooden-toys?productNumber=330
+  body: none
+  auth: none
+}
+
+params:query {
+  productNumber: 330
+  ~title: train
+  ~limit: 50
+}
+
+docs {
+  Entries of LEGO's wooden toys catalog by Product Number, by words of a title, or both (HOMELAB-163).
+
+  - productNumber must match in full; LEGO reused numbers, so several entries can carry one number.
+  - title may appear anywhere in the English or the original title.
+  - limit defaults to 50; the most is 200.
+  - externalItemKey in the answer is the itemNumber for item intake with catalogServiceCode LEGO.
+}

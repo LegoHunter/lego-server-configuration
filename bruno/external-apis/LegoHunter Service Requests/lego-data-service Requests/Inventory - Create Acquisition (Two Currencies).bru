@@ -74,8 +74,11 @@ body:json {
 docs {
   Two currencies (HOMELAB-130): USD plus the other party's currency, never a third.
 
-  - exchangeRate is required on every payment. It is the units of the other currency per 1 USD, as PayPal shows it
-    ("1 USD = 1.3606 CAD" is 1.3606), and every payment in the transaction uses the same one.
-  - With one currency, send exchangeRate 1.
-  - Payments must equal costs after converting to USD, within one cent per converted line.
+  - exchangeRate is the units of the other currency per 1 USD, as PayPal shows it ("1 USD = 1.3606 CAD" is 1.3606).
+  - A payment that converts gives exchangeRate, as here, or sellerAmount: what it settled in the seller's currency.
+    The service computes the other one and stores both. See "Inventory - Create Acquisition (Wooden Toy, Card Charge)"
+    for the sellerAmount form.
+  - A payment made and received in USD needs neither; rate 1 is stored.
+  - Each payment has its own rate (HOMELAB-185). Payments must equal costs in USD, with costs in the other currency
+    converted at the effective rate of the payments, within one cent per converted line.
 }
