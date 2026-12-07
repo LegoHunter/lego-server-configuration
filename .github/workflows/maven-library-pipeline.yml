@@ -13,6 +13,8 @@ name: Maven library pipeline
 #                        nothing.
 # Docs-only pushes and PRs (only *.md, docs/**, LICENSE changed) skip tests and publishing (E9).
 # Every library publishes the version in its pom, so the latest push to any of those branches wins.
+# That version must be a -SNAPSHOT: release versions are published only by maven-library-release.yml
+# (HOMELAB-180), from main, for the libraries that services ship to PROD.
 #
 # Callers reference this file at @develop, so a change merged here reaches every library on its next
 # run. To trial a change, point one library's feature branch at this repo's feature branch.
@@ -116,6 +118,20 @@ jobs:
           java-version: ${{ inputs.java-version }}
           distribution: temurin
           cache: maven
+      - name: Refuse a release version
+        # HOMELAB-180: a release version is published once, and only by the release pipeline
+        # (maven-library-release.yml) from main. A feature branch or develop with a version that
+        # does not end in -SNAPSHOT would publish, or try to overwrite, a release.
+        run: |
+          set -euo pipefail
+          version=$(mvn --batch-mode -q -N help:evaluate -Dexpression=project.version -DforceStdout)
+          case "$version" in
+            *-SNAPSHOT) echo "Publishing SNAPSHOT $version." ;;
+            *) echo "::error title=Not a SNAPSHOT version::The pom.xml version is $version. This branch publishes SNAPSHOTs only; a release version is published from main by the release pipeline. Set the version back to a -SNAPSHOT."
+               exit 1 ;;
+          esac
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Maven deploy (snapshot)
         run: mvn --batch-mode --update-snapshots deploy
         env:
