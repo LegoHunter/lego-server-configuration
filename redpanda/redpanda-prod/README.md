@@ -53,6 +53,11 @@ Re-running it changes nothing. Both users log in, and prodconsumer is refused wh
 create a topic. Step 7: the console (v3.14.0) connects as admin, sees 3 brokers and 13 topics, and
 serves its own Let's Encrypt certificate.
 
+**Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 as a rolling upgrade, one broker at a
+time, in about two minutes. Continuous balancing was switched off first
+(`partition_autobalancing_mode: node_add`, `core_balancing_continuous: false`), because it needs an
+enterprise licence and blocks the upgrade to 26.2.
+
 **Traefik gotcha:** Traefik runs with `--providers.kubernetescrd.ingressClass=traefik`, so every
 IngressRoute needs the annotation `kubernetes.io/ingress.class: traefik`. Without it, the route is
 ignored and Traefik serves its default self-signed certificate.
@@ -69,8 +74,8 @@ After step 4, check the operator's chosen values:
   used `superusers.txt` on rasppi5-01 until 2026-12-07 and now does the same (HOMELAB-50).
 - **The console password is not in a ConfigMap.** It comes from the `KAFKA_SASL_PASSWORD`
   environment variable. Dev's console has done the same since 2026-12-07.
-- **Pinned, newer images:** Redpanda `v26.1.17` and console `v3.14.0`. Dev was on v26.1.6 and console `:latest` then; since
-  2026-12-07 dev runs the pinned v26.1.21, ahead of PROD until PROD follows (HOMELAB-49).
-  Bringing the operator and dev up to date, and the move to 26.2, are HOMELAB-49.
+- **Pinned, newer images** at the time: Redpanda `v26.1.17` and console `v3.14.0`, while dev ran
+  v26.1.6 and console `:latest`. Since 2026-12-07 both clusters run the pinned v26.1.21
+  (HOMELAB-49); the move to 26.2 is still to come.
 - **No external-dns annotation.** DNS records are added by hand in Technitium.
 - **Users, topics and ACLs are scripted.** Dev's exist only in the broker.
