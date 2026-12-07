@@ -53,6 +53,11 @@ Re-running it changes nothing. Both users log in, and prodconsumer is refused wh
 create a topic. Step 7: the console (v3.14.0) connects as admin, sees 3 brokers and 13 topics, and
 serves its own Let's Encrypt certificate.
 
+**Topics added 2026-12-07 (HOMELAB-178):** `prod-upload-lego-wooden-toys-catalog` and
+`prod-lego-wooden-toys-catalog-entry` (3 partitions each, replication factor 3), by re-running step
+5. They had been in the script since HOMELAB-178 but the script had not been run against PROD. The
+cluster now has 14 `prod-*` topics; users and ACLs did not change.
+
 **Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 as a rolling upgrade, one broker at a
 time, in about two minutes. Continuous balancing was switched off first
 (`partition_autobalancing_mode: node_add`, `core_balancing_continuous: false`), because it needs an
