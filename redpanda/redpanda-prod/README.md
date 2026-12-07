@@ -14,7 +14,7 @@ The dedicated PROD Redpanda cluster (HOMELAB-47). SANDBOX and DEV share `redpand
 | Users | `admin` (superuser), `prodproducer`, `prodconsumer` |
 | Secrets | Infisical **Production**, secret `redpanda-prod-users`, read through `infisical-prod-cluster-secret-store` |
 
-The operator (`redpanda-controller`, v26.1.3, namespace `redpanda-operator`) manages Redpanda
+The operator (`redpanda-controller`, namespace `redpanda-operator`, see `../operator/`) manages Redpanda
 clusters in every namespace, so it manages this one as well; nothing new is installed.
 
 ## Before you start
