@@ -21,8 +21,8 @@
 #
 # Run it where kubectl can read Secrets in redpanda-dev and exec into its pods (an admin context):
 #   KUBE_CONTEXT=lcms-admin ./07-sandbox-ingress-topics.sh
-# The admin password comes from the hand-made Secret redpanda-dev/redpanda-dev-superusers
-# (redpanda-users.admin_password in Infisical is stale, HOMELAB-50) and goes to rpk on stdin only.
+# The admin password comes from the Secret redpanda-dev/redpanda-dev-superusers, which
+# ExternalSecrets builds from Infisical Development, and goes to rpk on stdin only.
 set -euo pipefail
 
 NS=redpanda-dev

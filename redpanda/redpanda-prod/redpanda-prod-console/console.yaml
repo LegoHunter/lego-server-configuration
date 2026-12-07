@@ -2,8 +2,8 @@
 #
 # Same layout as the dev console (../../redpanda-dev/redpanda-dev-console/), with two differences:
 #   - The admin password is NOT in the ConfigMap. The console reads it from the environment variable
-#     KAFKA_SASL_PASSWORD, which comes from the redpanda-users Secret. (Dev's ConfigMap holds it in
-#     plain text.)
+#     KAFKA_SASL_PASSWORD, which comes from the redpanda-users Secret. (Dev's console has done the
+#     same since 2026-12-07; before that its ConfigMap held the password in plain text.)
 #   - The image is pinned to a version tag (v3.14.0, latest on 2026-11-07) instead of :latest. Dev runs
 #     v3.13.1.
 #

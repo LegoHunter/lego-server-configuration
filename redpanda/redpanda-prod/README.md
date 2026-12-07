@@ -65,10 +65,10 @@ After step 4, check the operator's chosen values:
 
 ## Not like dev, on purpose
 
-- **No hand-made Secrets.** The superusers Secret is built by ExternalSecrets from Infisical; dev
-  used `superusers.txt` on rasppi5-01.
+- **No hand-made Secrets.** The superusers Secret is built by ExternalSecrets from Infisical. Dev
+  used `superusers.txt` on rasppi5-01 until 2026-12-07 and now does the same (HOMELAB-50).
 - **The console password is not in a ConfigMap.** It comes from the `KAFKA_SASL_PASSWORD`
-  environment variable.
+  environment variable. Dev's console has done the same since 2026-12-07.
 - **Pinned, newer images:** Redpanda `v26.1.17` (dev: v26.1.6) and console `v3.14.0` (dev: v3.13.1).
   Bringing the operator and dev up to date, and the move to 26.2, are HOMELAB-49.
 - **No external-dns annotation.** DNS records are added by hand in Technitium.
