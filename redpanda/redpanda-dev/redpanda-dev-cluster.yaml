@@ -8,8 +8,20 @@ metadata:
 spec:
   # https://docs.redpanda.com/current/reference/k-crd/#k8s-api-github-com-redpanda-data-redpanda-operator-operator-api-redpanda-v1alpha2-redpandaclusterspec
   clusterSpec:
+    # Pinned, so that an operator upgrade does not also change the broker version (without a tag
+    # the cluster follows the operator's default).
+    image:
+      tag: v26.1.6
+
     statefulset:
       replicas: 3
+
+    config:
+      cluster:
+        # Community edition: both settings below default to an enterprise feature (continuous
+        # balancing). With no licence, Redpanda refuses a feature-release upgrade while they are on.
+        partition_autobalancing_mode: node_add
+        core_balancing_continuous: false
 
     storage:
       persistentVolume:
