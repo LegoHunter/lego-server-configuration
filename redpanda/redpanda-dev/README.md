@@ -9,17 +9,19 @@ cluster in `../redpanda-prod/`.
 
 Known differences from what is deployed, and known issues:
 
-- **Console password removed.** `redpanda-dev-console/redpanda-dev-console-configmap.yaml` held the
-  admin password in plain text. The copy here has `<REMOVED - see README>`, so it must not be
-  applied as is. The live ConfigMap still holds the password; fix it the way PROD does
-  (the `KAFKA_SASL_PASSWORD` environment variable from the `redpanda-users` Secret).
-- **The superusers Secret was made by hand.** `redpanda-dev-superusers` came from a
-  `superusers.txt` file on rasppi5-01; no manifest creates it.
+- **The console password is not in the ConfigMap** (since 2026-12-07, HOMELAB-50). The console
+  reads it from the `KAFKA_SASL_PASSWORD` environment variable, which comes from the
+  `redpanda-users` Secret, as PROD does. Until then the live ConfigMap held it in plain text.
+- **The superusers Secret is built from Infisical** (since 2026-12-07, HOMELAB-50).
+  `redpanda-users-external-secrets.yaml` builds `redpanda-dev-superusers` from `admin_password`
+  in Infisical Development `redpanda-dev-users`. Until then it was made by hand from a
+  `superusers.txt` file on rasppi5-01.
 - **Users were made by hand with `rpk`,** and so were the topics and ACLs until scripts took over:
   `05-dev-s3-events-topic.sh` and `06-dev-ingress-topics.sh` for DEV, `07-sandbox-ingress-topics.sh`
   for SANDBOX (HOMELAB-178). The commands in `../README.md` are historical and do not match the
   topics ingress uses today.
-- **The console runs `:latest`** (v3.13.1 on 2026-11-07).
+- **The console runs `:latest`** (v3.15.0 since its restart on 2026-12-07). Pinning it is
+  HOMELAB-49.
 - **The external-dns annotations do nothing.** No external-dns is deployed; DNS records are added
   by hand in Technitium (`redpanda-dev-0/1/2.dev.internal.legohunter.io` → 10.0.2.101/.102/.100).
 
@@ -31,8 +33,14 @@ with an admin context: `KUBE_CONTEXT=lcms-admin ./07-sandbox-ingress-topics.sh`.
 safe to re-run: it leaves existing topics as they are and re-creating an ACL changes nothing.
 
 - **Users:** `admin` (superuser), `devproducer`, `devconsumer` and `kubernetes-controller`.
-  - The `admin` password comes from `superusers.txt` / `redpanda-dev-superusers`.
-  - `redpanda-users.admin_password` in Infisical is **stale** and Kafka rejects it (HOMELAB-50).
+  - The `admin` password is `admin_password` in Infisical Development `redpanda-dev-users`. It
+    reaches the cluster as `redpanda-users.admin_password` and as the line in
+    `redpanda-dev-superusers`.
+  - **To rotate it,** change `admin_password` in Infisical. Both Secrets follow within a minute,
+    and the broker sidecar (`--watch-users`) then sets the new password on the `admin` user; no
+    `rpk` command and no broker restart are needed. Restart the console afterwards
+    (`kubectl rollout restart deploy/redpanda-dev-console -n redpanda-dev`), because it reads the
+    password only at start.
 - **ACLs are per name (`LITERAL`), not prefixed.** Every new topic needs its own ACLs:
   - `devproducer`: write and describe on the topic;
   - `devconsumer`: read and describe on the topic and on `<topic>-group`.
@@ -55,6 +63,9 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
 - **Retention:** the cluster default, 7 days.
 
 **History**
+- 2026-12-07 (HOMELAB-50): the `admin` password was rotated to a new one held in Infisical.
+  `redpanda-dev-superusers` became an ExternalSecret and the console moved to
+  `KAFKA_SASL_PASSWORD`. The old password is refused, and the brokers did not restart.
 - 2026-11-26 (HOMELAB-178): the two wooden toys catalog topics and their ACLs were created in
   SANDBOX and DEV with the scripts. Before the run, every existing `sandbox-*` topic already had
   exactly the ACLs `07-sandbox-ingress-topics.sh` creates, so the run changed nothing for them.

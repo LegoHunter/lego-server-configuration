@@ -9,10 +9,10 @@
 # Run it where kubectl can read Secrets in redpanda-dev and exec into its pods (an admin context):
 #   KUBE_CONTEXT=lcms-admin ./05-dev-s3-events-topic.sh
 #
-# The admin password comes from the hand-made Secret redpanda-dev/redpanda-dev-superusers
-# (superusers.txt, one line "admin:<password>:<mechanism>"). redpanda-users.admin_password in
-# Infisical is stale and Kafka rejects it (README.md, HOMELAB-50). The password goes to rpk inside
-# the broker pod on stdin, so it never appears in command lines, shell history or this output.
+# The admin password comes from the Secret redpanda-dev/redpanda-dev-superusers (superusers.txt,
+# one line "admin:<password>:<mechanism>"), which ExternalSecrets builds from Infisical
+# Development. The password goes to rpk inside the broker pod on stdin, so it never appears in
+# command lines, shell history or this output.
 set -euo pipefail
 
 NS=redpanda-dev

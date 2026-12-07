@@ -20,7 +20,8 @@ data:
         enabled: true
         mechanism: SCRAM-SHA-512
         username: admin
-        password: <REMOVED - see README>
+        # The password is not here: the console reads it from the environment variable
+        # KAFKA_SASL_PASSWORD, which the Deployment takes from the redpanda-users Secret.
 
     server:
       listenAddress: "0.0.0.0"

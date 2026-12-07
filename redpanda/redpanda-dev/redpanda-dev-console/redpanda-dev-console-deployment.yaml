@@ -22,10 +22,9 @@ spec:
             - containerPort: 8080
 
           env:
-            - name: REDPANDA_DEV_CONSOLE_ADMIN_USERNAME
-              value: admin
-
-            - name: REDPANDA_DEV_CONSOLE_ADMIN_PASSWORD
+            # The console maps KAFKA_SASL_PASSWORD onto kafka.sasl.password; the username is in the
+            # ConfigMap.
+            - name: KAFKA_SASL_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: redpanda-users
