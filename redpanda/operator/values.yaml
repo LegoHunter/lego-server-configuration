@@ -1,0 +1,7 @@
+# Helm values for the Redpanda operator: release redpanda-controller, namespace redpanda-operator,
+# chart redpanda/operator from https://charts.redpanda.com.
+#
+# These are the only values the release was installed with (helm get values, 2026-12-07).
+# The chart version is not set here; it is given on the command line, see README.md.
+crds:
+  enabled: true
