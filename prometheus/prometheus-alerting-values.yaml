@@ -154,15 +154,17 @@ serverFiles:
                 gateway for 15 minutes, so its session alerts cannot fire. Check the pod and its
                 NetworkPolicy (the monitoring namespace must be allowed on port 8080).
 
-      # Hands-off catalog captures in lego-data-ingress (HOMELAB-162): a monthly job per source copies a
-      # catalog from its website into the uploads bucket. Nobody watches a monthly job, so these alerts
-      # are how the owner finds out. The gauges describe the last run that was not a dry run, and reset
-      # to 0 when the pod restarts.
-      # What to do: lego-data-ingress/runbook.md, section "LEGO wooden toys catalog capture".
+      # Hands-off catalog captures in lego-data-ingress (HOMELAB-162, HOMELAB-174): a scheduled job per
+      # source copies a catalog from its website into the uploads bucket. Nobody watches such a job, so
+      # these alerts are how the owner finds out. The gauges describe the last run that was not a dry
+      # run, and reset to 0 when the pod restarts.
+      # The label source says which capture: lego_wooden_toys, rebrickable_catalog, bricklink_catalog.
+      # What to do: lego-data-ingress/runbook.md, the capture section of that source.
       - name: catalog-capture
         rules:
-          # The last run stopped on a check (unreadable page, too few entries) or failed on a request
-          # or a write. No capture file was written, so nothing was loaded.
+          # The last run stopped on a check (unreadable page or file, too few entries) or failed on a
+          # request or a write. A run that was only put off (the BrickLink web gateway signed out) is
+          # not a failed run and does not fire this.
           - alert: CatalogCaptureFailed
             expr: max by (namespace, source) (catalog_capture_last_run_failed) == 1
             for: 5m
@@ -171,10 +173,11 @@ serverFiles:
             annotations:
               summary: A catalog capture stopped or failed
               description: >-
-                {{ $labels.namespace }}: the last capture of {{ $labels.source }} stopped or failed and
-                wrote no capture file. The reason is in the log line lego_wooden_toys.capture.result
-                and in GET /internal/catalog-capture/lego-wooden-toys. Run it again by hand once the
-                cause is known. Runbook: lego-data-ingress/runbook.md
+                {{ $labels.namespace }}: the last capture of {{ $labels.source }} stopped or failed.
+                The reason is in the capture's result log line (catalog_capture.result, or
+                lego_wooden_toys.capture.result for the wooden toys) and in its endpoint under
+                GET /internal/catalog-capture/. Run it again by hand once the cause is known.
+                Runbook: lego-data-ingress/runbook.md
 
           # The last run finished but reported something for a person: a picture it could not capture
           # (picture_problems) or a picture attached to so many entries that it looks like a new
@@ -188,17 +191,19 @@ serverFiles:
               summary: A catalog capture reported pictures to look at
               description: >-
                 {{ $labels.namespace }}: the last capture of {{ $labels.source }} reported
-                {{ $value }} {{ $labels.kind }}. The list is in the log line
-                lego_wooden_toys.capture.result and in GET /internal/catalog-capture/lego-wooden-toys.
+                {{ $value }} {{ $labels.kind }}. The list is in the capture's result log line and in
+                its endpoint under GET /internal/catalog-capture/.
                 Runbook: lego-data-ingress/runbook.md
 
-      # The load of a captured catalog into the database (lego-data-ingress, HOMELAB-165). A load
-      # starts when a capture file arrives in the uploads bucket, with nobody watching. The gauges
-      # describe the last load, and reset to 0 when the pod restarts.
-      # What to do: lego-data-ingress/runbook.md, section "LEGO wooden toys catalog load".
+      # The load of a catalog file into the database (lego-data-ingress, HOMELAB-165, HOMELAB-189,
+      # HOMELAB-174). A load starts when a file arrives in the uploads bucket, with nobody watching.
+      # The gauges describe the last load, and reset to 0 when the pod restarts.
+      # The label source says which load: lego_wooden_toys, bricklink (its item catalog),
+      # bricklink_category, rebrickable_theme, rebrickable_set.
+      # What to do: lego-data-ingress/runbook.md, the load section of that source.
       - name: catalog-load
         rules:
-          # The capture file was rejected (unreadable, not a capture the load reads, or its entries
+          # The file was rejected (unreadable, not a file the load reads, no entries, or its entries
           # could not be queued), or the pod restarted during the load and the report is partial.
           - alert: CatalogLoadFailed
             expr: max by (namespace, source) (catalog_load_last_run_failed) == 1
@@ -209,13 +214,14 @@ serverFiles:
               summary: A catalog load was rejected or is incomplete
               description: >-
                 {{ $labels.namespace }}: the last load of {{ $labels.source }} was rejected or did not
-                handle every entry. The reason is in the log line lego_wooden_toys.load.result and in
-                GET /internal/catalog-load/lego-wooden-toys. Write the capture file again (capture
-                endpoint with apply=true and force=true) once the cause is known.
-                Runbook: lego-data-ingress/runbook.md
+                handle every entry. The reason is in the load's result log line (catalog.load.result,
+                bricklink.catalog.load.result or lego_wooden_toys.load.result) and in its endpoint
+                under GET /internal/catalog-load/. Run the capture again with apply=true once the
+                cause is known. Runbook: lego-data-ingress/runbook.md
 
-          # The last load finished, and it rejected entries or pictures, or found stored entries
-          # the capture no longer lists (missing; they are kept).
+          # The last load finished, and it rejected entries or pictures, or (wooden toys) found
+          # stored entries the capture no longer lists (missing; they are kept). Entries BrickLink or
+          # Rebrickable no longer list (no_longer_listed) are expected and do not fire this.
           - alert: CatalogLoadNeedsAttention
             expr: >-
               max by (namespace, source, result) (catalog_load_entries_current{result=~"rejected|missing"}) > 0
@@ -228,8 +234,33 @@ serverFiles:
               summary: A catalog load reported entries or pictures to look at
               description: >-
                 {{ $labels.namespace }}: the last load of {{ $labels.source }} reported {{ $value }}
-                {{ $labels.result }}. Each one is listed with its reason in the log line
-                lego_wooden_toys.load.result and in GET /internal/catalog-load/lego-wooden-toys.
+                {{ $labels.result }}. Each one is listed with its reason in the load's result log
+                line and in its endpoint under GET /internal/catalog-load/.
+                Runbook: lego-data-ingress/runbook.md
+
+          # A catalog has not been loaded whole for too long. The gauge is the time of the last
+          # recorded load of BrickLink sets, gear and books and of Rebrickable sets, read from the
+          # database (external_catalog_load), so it does not reset with the pod. It catches what the
+          # alerts above cannot: a job switched off, a BrickLink run put off week after week because
+          # the web gateway is signed out, a load that never finished or was not recorded. A catalog
+          # never loaded has the value 0 and fires too.
+          # SANDBOX captures every 7 days (Sunday): 15 days is two missed runs.
+          # DEV and PROD are not listed: their captures are not switched on yet. Add a line per
+          # environment when they are (DEV runs on the 1st and 15th: use 35 days).
+          - alert: CatalogOverdue
+            expr: >-
+              time() - max by (namespace, catalog, item_type)
+              (catalog_last_loaded_timestamp_seconds{namespace="services-sandbox"}) > 15 * 86400
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: A catalog has not been refreshed on schedule
+              description: >-
+                {{ $labels.namespace }}: the {{ $labels.catalog }} catalog of item type
+                {{ $labels.item_type }} was last loaded whole more than 15 days ago, or never. Look at
+                the last capture (GET /internal/catalog-capture/{{ $labels.catalog }}) and the last
+                load reports, and at the BrickLink web gateway's session for BrickLink.
                 Runbook: lego-data-ingress/runbook.md
 
       - name: mysql-backup
