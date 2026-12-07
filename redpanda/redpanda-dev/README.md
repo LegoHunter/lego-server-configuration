@@ -20,8 +20,8 @@ Known differences from what is deployed, and known issues:
   `05-dev-s3-events-topic.sh` and `06-dev-ingress-topics.sh` for DEV, `07-sandbox-ingress-topics.sh`
   for SANDBOX (HOMELAB-178). The commands in `../README.md` are historical and do not match the
   topics ingress uses today.
-- **The console runs `:latest`** (v3.15.0 since its restart on 2026-12-07). Pinning it is
-  HOMELAB-49.
+- **The console image is pinned** to v3.15.0 (since 2026-12-07, HOMELAB-49). Until then it ran
+  `:latest`, so any restart could change its version.
 - **The external-dns annotations do nothing.** No external-dns is deployed; DNS records are added
   by hand in Technitium (`redpanda-dev-0/1/2.dev.internal.legohunter.io` → 10.0.2.101/.102/.100).
 

@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: console
-          image: docker.redpanda.com/redpandadata/console:latest
+          image: docker.redpanda.com/redpandadata/console:v3.15.0
           args: ["--config.filepath=/etc/redpanda/config.yaml"]
 
           ports:
