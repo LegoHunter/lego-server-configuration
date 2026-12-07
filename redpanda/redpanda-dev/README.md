@@ -63,6 +63,10 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
 - **Retention:** the cluster default, 7 days.
 
 **History**
+- 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.6 to v26.1.21, one at a time, in about
+  two minutes. The image tag is now pinned in `redpanda-dev-cluster.yaml`; before, the cluster
+  followed the operator's default version. Continuous balancing is off (`partition_autobalancing_mode:
+  node_add`, `core_balancing_continuous: false`), because it needs an enterprise licence.
 - 2026-12-07 (HOMELAB-50): the `admin` password was rotated to a new one held in Infisical.
   `redpanda-dev-superusers` became an ExternalSecret and the console moved to
   `KAFKA_SASL_PASSWORD`. The old password is refused, and the brokers did not restart.

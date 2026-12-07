@@ -69,7 +69,8 @@ After step 4, check the operator's chosen values:
   used `superusers.txt` on rasppi5-01 until 2026-12-07 and now does the same (HOMELAB-50).
 - **The console password is not in a ConfigMap.** It comes from the `KAFKA_SASL_PASSWORD`
   environment variable. Dev's console has done the same since 2026-12-07.
-- **Pinned, newer images:** Redpanda `v26.1.17` (dev: v26.1.6) and console `v3.14.0` (dev: v3.13.1).
+- **Pinned, newer images:** Redpanda `v26.1.17` and console `v3.14.0`. Dev was on v26.1.6 and console `:latest` then; since
+  2026-12-07 dev runs the pinned v26.1.21, ahead of PROD until PROD follows (HOMELAB-49).
   Bringing the operator and dev up to date, and the move to 26.2, are HOMELAB-49.
 - **No external-dns annotation.** DNS records are added by hand in Technitium.
 - **Users, topics and ACLs are scripted.** Dev's exist only in the broker.

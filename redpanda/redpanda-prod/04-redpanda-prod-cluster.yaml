@@ -12,7 +12,7 @@
 #              hand in Technitium.
 #   SASL       superusers come from redpanda-prod-superusers, which ExternalSecrets builds from
 #              Infisical Production.
-#   Image      pinned to v26.1.17 (dev runs v26.1.6). This is the newest 26.1 patch with public tags and release
+#   Image      pinned to v26.1.17 (dev ran v26.1.6 then; it moved to v26.1.21 on 2026-12-07). This is the newest 26.1 patch with public tags and release
 #              notes, and it includes the fix for the 26.1.16 'do not install' bug. 26.1.18-20 are on Docker Hub
 #              but untagged and without notes. The operator (v26.1.3) manages 26.1.x. The 26.2 upgrade is HOMELAB-49.
 #
