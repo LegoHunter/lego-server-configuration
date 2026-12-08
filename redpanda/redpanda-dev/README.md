@@ -60,6 +60,9 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
 - **Retention:** the cluster default, 7 days.
 
 **History**
+- 2026-12-08 (HOMELAB-179): the unused topic `dev-photo-upload-entry` and its 6 ACLs were deleted. No
+  code in ingress produced to it or consumed from it; it held no messages and had no consumer group.
+  SANDBOX had no topic, ACL or group by that name.
 - 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.21 to v26.2.8, the move to the 26.2 feature
   release. The upgrade finalized by itself once the last broker restarted, so the cluster cannot go
   back to 26.1. Dev is the test of 26.2 on Kubernetes 1.32, before PROD follows.
