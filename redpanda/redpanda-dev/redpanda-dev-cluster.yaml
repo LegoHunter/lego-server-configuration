@@ -11,7 +11,7 @@ spec:
     # Pinned, so that an operator upgrade does not also change the broker version (without a tag
     # the cluster follows the operator's default).
     image:
-      tag: v26.1.21
+      tag: v26.2.8
 
     statefulset:
       replicas: 3

@@ -63,6 +63,9 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
 - **Retention:** the cluster default, 7 days.
 
 **History**
+- 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.21 to v26.2.8, the move to the 26.2 feature
+  release. The upgrade finalized by itself once the last broker restarted, so the cluster cannot go
+  back to 26.1. Dev is the test of 26.2 on Kubernetes 1.32, before PROD follows.
 - 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.6 to v26.1.21, one at a time, in about
   two minutes. The image tag is now pinned in `redpanda-dev-cluster.yaml`; before, the cluster
   followed the operator's default version. Continuous balancing is off (`partition_autobalancing_mode:

@@ -7,8 +7,8 @@ One operator manages every `Redpanda` cluster in the Kubernetes cluster: `redpan
 |---|---|
 | Helm release | `redpanda-controller`, namespace `redpanda-operator` |
 | Chart | `operator` from `https://charts.redpanda.com` |
-| Version | 26.1.15 since 2026-12-07 (revision 2). Installed as 26.1.3 on 2026-04-28. |
-| Values | `values.yaml` (only `crds.enabled: true`) |
+| Version | 26.2.7 since 2026-12-07 (revision 3). Installed as 26.1.3 on 2026-04-28. |
+| Values | `values.yaml`: `crds.enabled: true` and `telemetry.enabled: false` |
 
 ## Upgrading
 
@@ -49,6 +49,10 @@ Before you upgrade, know that:
 
 ## History
 
+- 2026-12-07 (HOMELAB-49): 26.1.15 to 26.2.7, with telemetry switched off. The 8 CRDs were updated
+  and a ninth, `pipelines.cluster.redpanda.com`, was added. Both clusters restarted one broker at a
+  time, in about three minutes, with their brokers still on v26.1.21. The cluster runs Kubernetes
+  1.32; the 26.2 notes list 1.33 to 1.36, and 26.2 operators with 26.1 brokers on 1.32.
 - 2026-12-07 (HOMELAB-49): 26.1.3 to 26.1.15. All 8 CRDs were updated. Both clusters restarted one
   broker at a time and were done in about two minutes; pods stayed on their nodes and the
   LoadBalancer addresses did not change.
