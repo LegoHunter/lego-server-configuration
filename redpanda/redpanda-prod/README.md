@@ -14,7 +14,7 @@ The dedicated PROD Redpanda cluster (HOMELAB-47). SANDBOX and DEV share `redpand
 | Users | `admin` (superuser), `prodproducer`, `prodconsumer` |
 | Secrets | Infisical **Production**, secret `redpanda-prod-users`, read through `infisical-prod-cluster-secret-store` |
 
-The operator (`redpanda-controller`, v26.1.3, namespace `redpanda-operator`) manages Redpanda
+The operator (`redpanda-controller`, namespace `redpanda-operator`, see `../operator/`) manages Redpanda
 clusters in every namespace, so it manages this one as well; nothing new is installed.
 
 ## Before you start
@@ -53,6 +53,17 @@ Re-running it changes nothing. Both users log in, and prodconsumer is refused wh
 create a topic. Step 7: the console (v3.14.0) connects as admin, sees 3 brokers and 13 topics, and
 serves its own Let's Encrypt certificate.
 
+**Topics added 2026-12-07 (HOMELAB-178):** `prod-upload-lego-wooden-toys-catalog` and
+`prod-lego-wooden-toys-catalog-entry` (3 partitions each, replication factor 3), by re-running step
+5. They had been in the script since HOMELAB-178 but the script had not been run against PROD. The
+cluster now has 14 `prod-*` topics; users and ACLs did not change.
+
+**Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 and then to v26.2.8, each as a rolling
+upgrade, one broker at a time, in about two minutes. Continuous balancing was switched off first
+(`partition_autobalancing_mode: node_add`, `core_balancing_continuous: false`), because it needs an
+enterprise licence and blocks a feature-release upgrade. The 26.2 upgrade finalized by itself, so
+the cluster cannot go back to 26.1. The console went from v3.14.0 to v3.15.0.
+
 **Traefik gotcha:** Traefik runs with `--providers.kubernetescrd.ingressClass=traefik`, so every
 IngressRoute needs the annotation `kubernetes.io/ingress.class: traefik`. Without it, the route is
 ignored and Traefik serves its default self-signed certificate.
@@ -69,7 +80,8 @@ After step 4, check the operator's chosen values:
   used `superusers.txt` on rasppi5-01 until 2026-12-07 and now does the same (HOMELAB-50).
 - **The console password is not in a ConfigMap.** It comes from the `KAFKA_SASL_PASSWORD`
   environment variable. Dev's console has done the same since 2026-12-07.
-- **Pinned, newer images:** Redpanda `v26.1.17` (dev: v26.1.6) and console `v3.14.0` (dev: v3.13.1).
-  Bringing the operator and dev up to date, and the move to 26.2, are HOMELAB-49.
+- **Pinned, newer images** at the time: Redpanda `v26.1.17` and console `v3.14.0`, while dev ran
+  v26.1.6 and console `:latest`. Since 2026-12-07 both clusters run the same pinned versions:
+  Redpanda v26.2.8 and console v3.15.0 (HOMELAB-49).
 - **No external-dns annotation.** DNS records are added by hand in Technitium.
 - **Users, topics and ACLs are scripted.** Dev's exist only in the broker.

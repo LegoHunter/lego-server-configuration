@@ -20,8 +20,8 @@ Known differences from what is deployed, and known issues:
   `05-dev-s3-events-topic.sh` and `06-dev-ingress-topics.sh` for DEV, `07-sandbox-ingress-topics.sh`
   for SANDBOX (HOMELAB-178). The commands in `../README.md` are historical and do not match the
   topics ingress uses today.
-- **The console runs `:latest`** (v3.15.0 since its restart on 2026-12-07). Pinning it is
-  HOMELAB-49.
+- **The console image is pinned** to v3.15.0 (since 2026-12-07, HOMELAB-49). Until then it ran
+  `:latest`, so any restart could change its version.
 - **The external-dns annotations do nothing.** No external-dns is deployed; DNS records are added
   by hand in Technitium (`redpanda-dev-0/1/2.dev.internal.legohunter.io` → 10.0.2.101/.102/.100).
 
@@ -63,6 +63,13 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
 - **Retention:** the cluster default, 7 days.
 
 **History**
+- 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.21 to v26.2.8, the move to the 26.2 feature
+  release. The upgrade finalized by itself once the last broker restarted, so the cluster cannot go
+  back to 26.1. Dev is the test of 26.2 on Kubernetes 1.32, before PROD follows.
+- 2026-12-07 (HOMELAB-49): brokers upgraded from v26.1.6 to v26.1.21, one at a time, in about
+  two minutes. The image tag is now pinned in `redpanda-dev-cluster.yaml`; before, the cluster
+  followed the operator's default version. Continuous balancing is off (`partition_autobalancing_mode:
+  node_add`, `core_balancing_continuous: false`), because it needs an enterprise licence.
 - 2026-12-07 (HOMELAB-50): the `admin` password was rotated to a new one held in Infisical.
   `redpanda-dev-superusers` became an ExternalSecret and the console moved to
   `KAFKA_SASL_PASSWORD`. The old password is refused, and the brokers did not restart.

@@ -5,3 +5,8 @@
 # The chart version is not set here; it is given on the command line, see README.md.
 crds:
   enabled: true
+
+# From operator 26.2.2 the official image sends usage telemetry to Redpanda unless this is off.
+# Owner's decision (HOMELAB-49): off.
+telemetry:
+  enabled: false
