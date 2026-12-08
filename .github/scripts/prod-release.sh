@@ -12,13 +12,14 @@
 #      bodies are ignored on purpose: they may name keys only as examples.
 #   2. "Image": the Quay image and digest that PROD runs. For a library: "Maven", the coordinates
 #      of every module that was published.
-#   3. GitHub's generated notes: every pull request merged since the previous release tag.
+#   3. "Libraries" (service, HOMELAB-180): the LCMS libraries inside the image, with their versions.
+#   4. GitHub's generated notes: every pull request merged since the previous release tag.
 #
 # Tag scheme: vYYYY.MM.DD (America/New_York date), then vYYYY.MM.DD.2, .3 for more releases that day.
 # A library passes its own tag in TAG: v<version>, for example v1.1.0.
-# The tag is created on the develop -> main merge commit. Nothing is committed to any branch:
-# prod-promote refuses a main whose tree differs from develop, so a commit to main (for example a
-# CHANGELOG.md) would block the next release.
+# The tag is created on the release -> main merge commit. Nothing is committed to any branch:
+# prod-promote refuses a main whose tree differs from the release branch, so a commit to main (for
+# example a CHANGELOG.md) would block the next release.
 #
 # Jira problems never stop the Release: with no token, a refused token or Jira unreachable, the
 # Release is created without the ticket section and the run shows a warning.
@@ -29,8 +30,10 @@
 #   RELEASE_KIND       service (default) or library
 #   TAG                library only (required there): the tag to create, v<version>
 #   COORDINATES        library only: the published modules, one groupId:artifactId:version per line
-#   MAIN_SHA           the develop -> main merge commit being released (required)
+#   MAIN_SHA           the release -> main merge commit being released (required)
 #   IMAGE_DIGEST       sha256:... digest PROD runs (optional; looked up from Quay prod-<MAIN_SHA> if empty)
+#   LIBRARIES          service only: the LCMS libraries in the image, groupId:artifactId:version,
+#                      separated by commas, spaces or line ends (optional; no section without it)
 #   GH_TOKEN           token with contents:write on REPO (required unless DRY_RUN)
 #   JIRA_SITE          Jira site, default https://vattima.atlassian.net
 #   JIRA_PROJECT_KEY   default HOMELAB
@@ -50,6 +53,7 @@ IMAGE_DIGEST="${IMAGE_DIGEST:-}"
 RELEASE_KIND="${RELEASE_KIND:-service}"
 TAG="${TAG:-}"
 COORDINATES="${COORDINATES:-}"
+LIBRARIES="${LIBRARIES:-}"
 case "$RELEASE_KIND" in
   service) ;;
   library) : "${TAG:?TAG is required for a library release}" ;;
@@ -97,7 +101,7 @@ else
   done
 fi
 
-# The develop commit DEV built: the merge commit's second parent.
+# The commit DEV built and ran: the merge commit's second parent (the release branch's head).
 develop_sha=$(git rev-parse -q --verify "$MAIN_SHA^2" 2>/dev/null || true)
 
 if [ "$RELEASE_KIND" = service ] && [ -z "$IMAGE_DIGEST" ]; then
@@ -210,7 +214,22 @@ notes="$work/notes.md"
     echo
     echo "- \`quay.io/tvattima/$APP:prod-$MAIN_SHA\`"
     [ -n "$IMAGE_DIGEST" ] && echo "- Digest \`$IMAGE_DIGEST\` (the image DEV ran; PROD does not rebuild)"
-    [ -n "$develop_sha" ] && echo "- Released \`develop\` commit \`$develop_sha\` as \`main\` merge commit \`$MAIN_SHA\`"
+    [ -n "$develop_sha" ] && echo "- Released commit \`$develop_sha\` as \`main\` merge commit \`$MAIN_SHA\`"
+    libraries=$(tr ', ' '
+
+' <<<"$LIBRARIES" | sed '/^$/d' | sort -u)
+    if [ -n "$libraries" ]; then
+      echo
+      echo "## Libraries"
+      echo
+      echo "LCMS libraries inside the image:"
+      echo
+      echo "$libraries" | sed 's/^/- `/; s/$/`/'
+      if grep -q -- '-SNAPSHOT' <<<"$libraries"; then
+        echo
+        echo "**A SNAPSHOT version is listed.** A PROD release is meant to hold release versions only."
+      fi
+    fi
   fi
   echo
 } > "$notes"

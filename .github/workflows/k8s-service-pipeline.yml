@@ -14,15 +14,27 @@ name: Kubernetes service pipeline
 #   DEV      merge of feature/* into develop: runs the tests on the merge commit, builds the image
 #            ONCE, tags it dev-<merge commit SHA> and deploys it to services-dev. Only if
 #            deploy-dev-enabled.
-#   PROD     the push of a develop -> main merge commit to main: NO rebuild (HOMELAB-26 E1, build
+#   RELEASE  every push to release/** (HOMELAB-180; the branch is cut from develop by
+#            ../scripts/release-prepare.sh, which sets every -SNAPSHOT version to its release
+#            version): runs the tests against the release libraries and the release gate
+#            (../scripts/snapshot-gate.sh: no -SNAPSHOT in any pom.xml, resolved dependency or
+#            library inside the jar), builds the image ONCE as rc-untested-<SHA>, deploys it to
+#            services-dev and smoke-checks it. Only then does "Release candidate ready" add the tag
+#            rc-<SHA> to the same digest: that tag is the proof that this commit passed the gate and
+#            ran in DEV. The gate runs even when the DEV gate is shut; the image, the DEV deploy and
+#            the rc-<SHA> tag need deploy-dev-enabled.
+#   PROD     the push of a release/* -> main merge commit to main: NO rebuild (HOMELAB-26 E1, build
 #            once, promote by digest). Pauses for the owner's approval first (HOMELAB-29, the `prod`
-#            GitHub Environment on prod-promote). Then checks that the main merge commit has exactly
-#            the tree of the develop commit that was merged (its second parent), takes the DEV image
-#            built for that develop commit (dev-<develop SHA>), adds the tag prod-<main merge SHA> to
-#            the same digest and deploys that digest to services-prod from the dedicated PROD runner
-#            [arc-runner-prod]. So PROD runs byte-for-byte the image DEV ran. Fails (does not
-#            rebuild) if there is no DEV image for that commit, e.g. the DEV gate was shut when it
-#            merged, or develop's head is not a feature/* merge. Only if deploy-prod-enabled.
+#            GitHub Environment on prod-promote). Then repeats the POM part of the release gate on
+#            main, checks that the main merge commit has exactly the tree of the release commit that
+#            was merged (its second parent), takes the release candidate image of that commit
+#            (rc-<release SHA>), adds the tag prod-<main merge SHA> to the same digest and deploys
+#            that digest to services-prod from the dedicated PROD runner [arc-runner-prod]. So PROD
+#            runs byte-for-byte the image DEV ran, and that image holds release versions of the LCMS
+#            libraries only (the owner's rule: never a SNAPSHOT in PROD). Fails (does not rebuild)
+#            if there is no rc-<SHA> image for that commit: develop was merged into main directly,
+#            the gate or the DEV smoke check failed, or the DEV gate was shut. Only if
+#            deploy-prod-enabled.
 #            Triggered by the push, not by the merged pull_request event: the `prod` Environment only
 #            accepts refs/heads/main, and a pull_request run's ref is refs/pull/<n>/merge.
 #
@@ -101,6 +113,11 @@ on:
         required: false
         type: string
         default: ''
+      library-groups:
+        description: Maven group ids of the LCMS libraries, separated by commas. Only names the libraries listed on the PROD Release page; the release gate checks every dependency, whatever its group.
+        required: false
+        type: string
+        default: 'io-legohunter,io.legohunter,com.bricklink.api,com.shipstation.api'
     secrets:
       QUAY_TOKEN:
         description: Password / token for quay-username.
@@ -470,6 +487,216 @@ jobs:
           echo "**Smoke check FAILED:** $url (last HTTP $code)" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
+  release-dev-gate:
+    name: Release candidate DEV gate
+    # Runs only when the DEV gate is shut, to explain why there is no release candidate image.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !inputs.deploy-dev-enabled
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Report shut gate
+        run: |
+          msg="DEV deploy gate is shut (the caller's deploy-dev-enabled input is false; set the DEPLOY_DEV_ENABLED variable to 'true' to open it). The release gate still ran, but no release candidate image was built or run in DEV, so this release commit cannot be promoted to PROD."
+          echo "::notice title=Release candidate skipped::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+  release-maven-build:
+    name: Release candidate Maven build and gate
+    # HOMELAB-180: every push to a release branch. The tests run against the release versions of
+    # the libraries, then the release gate checks the POMs, every resolved dependency and the
+    # libraries inside the jar. The pull request into main shows this job's result, because it runs
+    # on the pull request's head commit.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      libraries: ${{ steps.libraries.outputs.libraries }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the release scripts
+        # The same commit of this repository as the pipeline file the caller uses, so a pipeline
+        # trialled from a feature branch also runs that branch's scripts.
+        uses: actions/checkout@v4
+        with:
+          repository: LegoHunter/lego-server-configuration
+          ref: ${{ github.job_workflow_sha || 'develop' }}
+          path: .lcms-pipeline
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: temurin
+          cache: maven
+      - name: Release gate (tests, no SNAPSHOT version, jar)
+        # No --update-snapshots: nothing here may be a SNAPSHOT.
+        run: bash .lcms-pipeline/.github/scripts/snapshot-gate.sh --jar 'target/*.jar'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: List the LCMS libraries
+        id: libraries
+        # From the dependency list the gate just wrote: groupId:artifactId:version of every
+        # dependency that ends up in the jar and whose group is one of library-groups, separated by
+        # commas. It becomes a label of the image, and from there the "Libraries" section of the
+        # PROD Release page.
+        env:
+          LIBRARY_GROUPS: ${{ inputs.library-groups }}
+        run: |
+          set -euo pipefail
+          libraries=$(sed -E 's/^ +//; s/ -- .*//' target/snapshot-gate-deps.txt \
+            | awk -F: -v groups="$LIBRARY_GROUPS" '
+                BEGIN { n = split(groups, g, ","); for (i = 1; i <= n; i++) { gsub(/ /, "", g[i]); want[g[i]] = 1 } }
+                NF >= 5 && ($1 in want) && $NF != "test" && $NF != "provided" { print $1 ":" $2 ":" $(NF - 1) }' \
+            | sort -u | paste -sd, -)
+          echo "libraries=$libraries" >> "$GITHUB_OUTPUT"
+          {
+            echo "LCMS libraries in this release candidate:"
+            tr ',' '\n' <<<"$libraries" | sed '/^$/d; s/^/- `/; s/$/`/'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-app-jar
+          path: target/*.jar
+
+  release-container-build:
+    name: Release candidate container build and push
+    # The one and only image build for this release commit: PROD later promotes this exact image.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && inputs.deploy-dev-enabled
+    needs: release-maven-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-app-jar
+          path: target
+      - name: Buildah build
+        uses: redhat-actions/buildah-build@v2
+        with:
+          image: quay.io/tvattima/${{ inputs.app }}
+          # rc-untested-: built and gated, not yet run anywhere. "Release candidate ready" adds
+          # rc-<SHA> after the DEV deploy and its smoke check. No Quay expiry: PROD runs this image.
+          tags: rc-untested-${{ github.sha }}
+          platforms: linux/arm64
+          containerfiles: ./kubernetes/Containerfile
+          labels: |
+            io.legohunter.lcms.libraries=${{ needs.release-maven-build.outputs.libraries }}
+      - name: Push to Quay
+        id: push
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          registry: quay.io
+          image: tvattima/${{ inputs.app }}
+          tags: rc-untested-${{ github.sha }}
+          username: ${{ inputs.quay-username }}
+          password: ${{ secrets.QUAY_TOKEN }}
+
+  deploy-release-candidate:
+    name: Deploy release candidate to DEV
+    # The release image has the same service code as develop, but release libraries inside: it runs
+    # in DEV before the owner is asked to approve PROD. DEV then runs the release build until the
+    # next feature merge into develop.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && inputs.deploy-dev-enabled
+    needs: release-container-build
+    # The same group as deploy-dev: one DEV deploy at a time per service.
+    concurrency:
+      group: deploy-dev-${{ inputs.app }}
+      cancel-in-progress: false
+    # Deployment record only; the `dev` Environment has no protection rules.
+    environment:
+      name: dev
+      url: ${{ steps.smoke.outputs.url }}
+    # Explicit, so the caller's contents:write (needed only by prod-release) does not reach this job.
+    permissions:
+      contents: read
+    runs-on: [arc-runner]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy by digest
+        env:
+          APP: ${{ inputs.app }}
+          ENV_NAME: dev
+          IMAGE_DIGEST: ${{ needs.release-container-build.outputs.image-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid image digest '$IMAGE_DIGEST'"; exit 1; }
+          mkdir -p kubernetes/.deploy
+          printf '%s\n' \
+            'apiVersion: kustomize.config.k8s.io/v1beta1' \
+            'kind: Kustomization' \
+            'resources:' \
+            "  - ../overlays/$ENV_NAME" \
+            'images:' \
+            "  - name: quay.io/tvattima/$APP" \
+            "    digest: $IMAGE_DIGEST" > kubernetes/.deploy/kustomization.yaml
+          kubectl kustomize kubernetes/.deploy | kubectl apply -n "services-$ENV_NAME" -f -
+          kubectl rollout status deployment "$APP" -n "services-$ENV_NAME" --timeout=5m
+          echo "Deployed quay.io/tvattima/$APP@$IMAGE_DIGEST to services-$ENV_NAME" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke check through the ingress
+        id: smoke
+        # E10, as in deploy-dev: /actuator/health/readiness on the host the IngressRoute serves must
+        # report UP within 2 minutes.
+        env:
+          APP: ${{ inputs.app }}
+          ENV_NAME: dev
+        run: |
+          set -euo pipefail
+          match=$(kubectl get ingressroute "$APP" -n "services-$ENV_NAME" -o jsonpath='{.spec.routes[0].match}')
+          host=$(sed -nE 's/.*Host\(`([^`]+)`\).*/\1/p' <<<"$match")
+          if [ -z "$host" ]; then
+            echo "::error title=Smoke check failed::No Host(...) in IngressRoute $APP (services-$ENV_NAME): '$match'"
+            exit 1
+          fi
+          url="https://$host/actuator/health/readiness"
+          echo "url=https://$host" >> "$GITHUB_OUTPUT"
+          code=000
+          for attempt in $(seq 1 12); do
+            code=$(curl -sS -o readiness.json -w '%{http_code}' --max-time 10 "$url" 2>curl.err || true)
+            if [ "$code" = 200 ] && grep -q '"status":"UP"' readiness.json; then
+              echo "Smoke check passed on attempt $attempt: $url -> $code $(head -c 200 readiness.json)"
+              echo "Smoke check: $url -> $code $(head -c 200 readiness.json)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt $attempt: $url -> HTTP $code $(head -c 200 readiness.json 2>/dev/null) $(head -c 200 curl.err)"
+            sleep 10
+          done
+          echo "::error title=Smoke check failed::$url did not report UP within 2 minutes (last HTTP $code). The rollout succeeded inside the cluster, so check DNS, the IngressRoute, the TLS certificate and the default-headers Middleware in services-$ENV_NAME."
+          echo "**Smoke check FAILED:** $url (last HTTP $code)" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  release-candidate:
+    name: Release candidate ready
+    # Only after the gate, the image build, the DEV deploy and its smoke check all succeeded: adds
+    # the tag rc-<SHA> to the image. prod-promote accepts nothing else, so a release commit that
+    # skipped any of those steps cannot reach PROD.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && inputs.deploy-dev-enabled
+    needs: [release-container-build, deploy-release-candidate]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Tag the image rc-<SHA>
+        env:
+          APP: ${{ inputs.app }}
+          RELEASE_SHA: ${{ github.sha }}
+          IMAGE_DIGEST: ${{ needs.release-container-build.outputs.image-digest }}
+          QUAY_USERNAME: ${{ inputs.quay-username }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid image digest '$IMAGE_DIGEST'"; exit 1; }
+          repo="quay.io/tvattima/$APP"
+          printf '%s' "$QUAY_TOKEN" | skopeo login quay.io --username "$QUAY_USERNAME" --password-stdin
+          # Same registry and repository: this only adds the tag rc-<SHA> to the existing digest.
+          skopeo copy --all --preserve-digests "docker://$repo@$IMAGE_DIGEST" "docker://$repo:rc-$RELEASE_SHA"
+          echo "Release candidate $repo:rc-$RELEASE_SHA ($IMAGE_DIGEST) passed the release gate and ran in DEV. Merge the pull request into main to release it to PROD." >> "$GITHUB_STEP_SUMMARY"
+
   prod-deploy-gate:
     name: PROD deploy gate
     # Runs only when the PROD gate is shut, to explain why the PROD jobs were skipped.
@@ -484,11 +711,13 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
   prod-promote:
-    name: PROD promote DEV image
+    name: PROD promote release candidate
     # Build once, promote by digest (HOMELAB-26 E1): no Maven build and no image build for PROD.
     # The release approval (HOMELAB-29): this is the only job that names the protected `prod`
     # Environment, so the run pauses here until the owner approves, before anything is tagged or
     # deployed. Rejecting it skips this job and deploy-prod.
+    # HOMELAB-180: PROD takes only a release candidate image (rc-<SHA>), which exists only for a
+    # release/* commit that passed the release gate and ran in DEV.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy-prod-enabled
     environment: prod
     runs-on: ubuntu-latest
@@ -496,6 +725,7 @@ jobs:
       contents: read
     outputs:
       image-digest: ${{ steps.promote.outputs.digest }}
+      libraries: ${{ steps.promote.outputs.libraries }}
     env:
       APP: ${{ inputs.app }}
       MAIN_SHA: ${{ github.sha }}
@@ -520,37 +750,50 @@ jobs:
             exit 1
           fi
           echo "prod Environment: $reviewers required-reviewer rule(s), deployment branches $branch_policy."
-      - name: Find the develop commit being released
-        # A release is the merge of develop into main, so main's new commit must be a merge commit
-        # whose second parent is a commit on develop. A direct commit or a merge of any other branch
-        # has no DEV image and is refused.
+      - uses: actions/checkout@v4
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          repository: LegoHunter/lego-server-configuration
+          ref: ${{ github.job_workflow_sha || 'develop' }}
+          path: .lcms-pipeline
+          sparse-checkout: .github/scripts
+      - name: Release gate on main (no SNAPSHOT version in the POMs)
+        # The check that cannot be skipped: a main whose POMs name a SNAPSHOT is refused here, with
+        # each offending line named. This is what a direct develop -> main merge runs into. The
+        # resolved dependencies and the jar were checked when the release candidate was built.
+        run: |
+          set -euo pipefail
+          if ! bash .lcms-pipeline/.github/scripts/snapshot-gate.sh --skip-build; then
+            echo "::error title=PROD promotion refused::main has a -SNAPSHOT version. Release to PROD only from a release branch: release-prepare.sh cuts it from develop with release versions (new-service-repo/README.md in lego-server-configuration, Service releases)."
+            exit 1
+          fi
+      - name: Find the release commit being released
+        # A release is the merge of a release branch into main, so main's new commit must be a merge
+        # commit. Its second parent is the release commit; the next steps check that main has that
+        # commit's code and that the commit has a release candidate image. Only a push to release/**
+        # that passed the gate and ran in DEV has one, so a merge of any other branch is refused there.
         run: |
           set -euo pipefail
           parents=$(gh api "repos/$REPO/commits/$MAIN_SHA" --jq '[.parents[].sha] | join(" ")')
           read -r -a parent <<<"$parents"
           if [ "${#parent[@]}" -ne 2 ]; then
-            echo "::error title=PROD promotion refused::main $MAIN_SHA has ${#parent[@]} parent(s) ($parents), so it is not the merge of develop into main. Release to PROD only by merging a develop -> main pull request (merge commit, not squash or rebase)."
+            echo "::error title=PROD promotion refused::main $MAIN_SHA has ${#parent[@]} parent(s) ($parents), so it is not the merge of a release branch into main. Release to PROD only by merging a release/* -> main pull request (merge commit, not squash or rebase)."
             exit 1
           fi
-          develop_sha=${parent[1]}
-          status=$(gh api "repos/$REPO/compare/$develop_sha...develop" --jq .status)
-          if [ "$status" != identical ] && [ "$status" != ahead ]; then
-            echo "::error title=PROD promotion refused::The merged commit $develop_sha is not on develop (compare status '$status'). Release to PROD only by merging develop into main."
-            exit 1
-          fi
-          echo "DEVELOP_SHA=$develop_sha" >> "$GITHUB_ENV"
-          echo "Releasing develop $develop_sha as main $MAIN_SHA."
-      - name: Check main has exactly the develop commit's code
+          echo "RELEASE_SHA=${parent[1]}" >> "$GITHUB_ENV"
+          echo "Releasing ${parent[1]} as main $MAIN_SHA."
+      - name: Check main has exactly the release commit's code
         run: |
           set -euo pipefail
           main_tree=$(gh api "repos/$REPO/git/commits/$MAIN_SHA" --jq .tree.sha)
-          develop_tree=$(gh api "repos/$REPO/git/commits/$DEVELOP_SHA" --jq .tree.sha)
-          if [ "$main_tree" != "$develop_tree" ]; then
-            echo "::error title=PROD promotion refused::main ($MAIN_SHA, tree $main_tree) does not have the same code as the develop commit $DEVELOP_SHA (tree $develop_tree). main has changes that are not on develop, so no DEV-tested image matches it. Bring those changes into develop, let DEV build them, then merge develop into main again."
+          release_tree=$(gh api "repos/$REPO/git/commits/$RELEASE_SHA" --jq .tree.sha)
+          if [ "$main_tree" != "$release_tree" ]; then
+            echo "::error title=PROD promotion refused::main ($MAIN_SHA, tree $main_tree) does not have the same code as the release commit $RELEASE_SHA (tree $release_tree). main has changes that are not on the release branch, so no tested image matches it. Was the back-merge of the previous release skipped? Bring those changes into develop, cut a new release branch and release again."
             exit 1
           fi
-          echo "main $MAIN_SHA has the same tree as develop $DEVELOP_SHA ($main_tree)."
-      - name: Promote the DEV image to PROD
+          echo "main $MAIN_SHA has the same tree as the release commit $RELEASE_SHA ($main_tree)."
+      - name: Promote the release candidate image to PROD
         id: promote
         env:
           QUAY_USERNAME: ${{ inputs.quay-username }}
@@ -559,15 +802,25 @@ jobs:
           set -euo pipefail
           repo="quay.io/tvattima/$APP"
           printf '%s' "$QUAY_TOKEN" | skopeo login quay.io --username "$QUAY_USERNAME" --password-stdin
-          if ! skopeo inspect --raw "docker://$repo:dev-$DEVELOP_SHA" > manifest.json; then
-            echo "::error title=No DEV image to promote::$repo:dev-$DEVELOP_SHA does not exist. PROD only deploys the image DEV built for the develop commit being released; there is none if the DEV gate was shut when that commit was merged, or if develop's head is not a merge of a feature/* PR. Get that commit built by DEV, then release again."
+          if ! skopeo inspect --raw "docker://$repo:rc-$RELEASE_SHA" > manifest.json; then
+            echo "::error title=No release candidate image to promote::$repo:rc-$RELEASE_SHA does not exist. PROD only deploys the image that a release/* commit got after it passed the release gate and ran in DEV. There is none if the merged commit is not the head of a release branch, if its 'Release candidate ready' job did not succeed, or if the DEV gate was shut. Get that job green on the release branch, then release again."
             exit 1
           fi
           digest="sha256:$(sha256sum manifest.json | cut -d' ' -f1)"
+          # The LCMS libraries inside the image, recorded as a label when it was built; for the
+          # Release page. A missing label does not stop the release.
+          libraries=$(skopeo inspect --override-os linux --override-arch arm64 "docker://$repo@$digest" \
+            | jq -r '.Labels["io.legohunter.lcms.libraries"] // empty' || true)
           # Same registry and repository: this only adds the tag prod-<main SHA> to the existing digest.
           skopeo copy --all --preserve-digests "docker://$repo@$digest" "docker://$repo:prod-$MAIN_SHA"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Promoted $repo:dev-$DEVELOP_SHA ($digest) as $repo:prod-$MAIN_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "libraries=$libraries" >> "$GITHUB_OUTPUT"
+          {
+            echo "Promoted $repo:rc-$RELEASE_SHA ($digest) as $repo:prod-$MAIN_SHA"
+            echo
+            echo "LCMS libraries inside the image:"
+            tr ',' '\n' <<<"$libraries" | sed '/^$/d; s/^/- `/; s/$/`/'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-prod:
     name: Deploy PROD
@@ -646,10 +899,11 @@ jobs:
 
   prod-release:
     name: PROD release notes
-    # HOMELAB-127: after a successful PROD deploy and smoke check, tag the develop -> main merge
+    # HOMELAB-127: after a successful PROD deploy and smoke check, tag the release -> main merge
     # commit vYYYY.MM.DD (.2, .3 for more releases that day) and create its GitHub Release: the Jira
-    # tickets named in the commit subjects since the previous release, the image PROD runs, then
-    # GitHub's generated list of merged pull requests. See ../scripts/prod-release.sh.
+    # tickets named in the commit subjects since the previous release, the image PROD runs, the
+    # LCMS libraries inside it (HOMELAB-180), then GitHub's generated list of merged pull requests.
+    # See ../scripts/prod-release.sh.
     # Never on the PROD runner: it needs no cluster rights, only contents:write on the repository.
     # Jira problems never fail this job (the Release is created without the ticket section and a
     # warning shows); the deploy has already happened by the time it runs either way.
@@ -682,6 +936,7 @@ jobs:
           APP: ${{ inputs.app }}
           MAIN_SHA: ${{ github.sha }}
           IMAGE_DIGEST: ${{ needs.prod-promote.outputs.image-digest }}
+          LIBRARIES: ${{ needs.prod-promote.outputs.libraries }}
           JIRA_USER_EMAIL: ${{ inputs.jira-user-email }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
         run: bash .lcms-pipeline/.github/scripts/prod-release.sh
