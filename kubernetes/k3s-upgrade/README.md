@@ -1,13 +1,13 @@
 # k3s: version, upgrade and join token
 
-How the k3s cluster is upgraded and how its join token is handled. Written from the upgrade of
-2026-12-07 (HOMELAB-191). Every command that changes the cluster needs the owner's go-ahead.
+How the k3s cluster is upgraded and how its join token is handled. Written from the upgrades of
+2026-12-07 (HOMELAB-191) and 2026-12-08 (HOMELAB-192). Every command that changes the cluster needs the owner's go-ahead.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Version | v1.34.13+k3s1 on all nine nodes (containerd 2.2.10, embedded etcd 3.6.14) |
+| Version | v1.35.11+k3s1 on all nine nodes (containerd 2.2.10, embedded etcd 3.6.14) |
 | Servers | `rasppi5-02`, `-03`, `-04`: unit `k3s.service`, started as plain `k3s server` |
 | Server config | `/etc/rancher/k3s/config.yaml` (`disable: servicelb, traefik`), `config.yaml.d/50-resolv-conf.yaml`, `config.yaml.d/60-token-file.yaml` |
 | Agents | `rasppi5-05` to `-10`: unit `k3s-node.service` (from k3s-ansible, not the install script's `k3s-agent`) |
@@ -18,7 +18,7 @@ How the k3s cluster is upgraded and how its join token is handled. Written from 
 
 ## Rules for an upgrade
 
-- One minor version at a time (1.34 → 1.35 → 1.36). Minors cannot be skipped. Being on the newest
+- One minor version at a time (1.35 → 1.36 → 1.37). Minors cannot be skipped. Being on the newest
   patch of the current minor first is recommended by Kubernetes, not required.
 - Servers first, one at a time, then agents, one at a time.
 - A server cannot go back once a hop changes the etcd minor version (3.5 → 3.6 came with 1.33.11).
@@ -37,7 +37,7 @@ Run from this folder in Git Bash on the workstation. The scripts use the `lcms-a
 changes and `ssh rasppi5-NN` with sudo.
 
 ```bash
-V=v1.35.x+k3s1                                   # the target
+V=v1.36.x+k3s1                                   # the target
 
 ./k3s-baseline.sh ../../../k3s-baseline          # 1. baseline, outside the repo
 export BASELINE=../../../k3s-baseline
@@ -121,6 +121,11 @@ Compare token files by `sha256sum` prefix only.
 
 ## History
 
+- 2026-12-08 (HOMELAB-192): v1.34.13+k3s1 → v1.35.11+k3s1 with the procedure above, in about 20
+  minutes, no reboots and no pause. Reason: headroom. 1.34 is the lowest version Redpanda 26.3
+  lists (1.34 to 1.37). etcd and containerd did not change version. Checked first: every node uses
+  cgroups v2 (the 1.35 kubelet refuses v1) and none sets `--pod-infra-container-image` (removed in
+  1.35).
 - 2026-12-08 (HOMELAB-191): join token rotated after it was exposed in a session transcript. The
   token moved out of the world-readable `k3s-node.service` into root-only files.
 - 2026-12-07 (HOMELAB-191): v1.32.13+k3s1 → v1.33.13+k3s2 → v1.34.13+k3s1, no reboots. Reason:
