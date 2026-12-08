@@ -12,11 +12,13 @@
 #      the tests run) and lists every dependency it resolved, direct and transitive. None may be a
 #      SNAPSHOT. This catches a SNAPSHOT that a released dependency drags in.
 #   3. With --jar <file> (services): no file in the Spring Boot jar's BOOT-INF/lib may be a
-#      SNAPSHOT. This checks the thing that is deployed, with no Maven involved.
+#      SNAPSHOT. This checks the thing that is deployed, with no Maven involved. The file may be a
+#      pattern in quotes ('target/*.jar'); it is resolved after the build of check 2 and must match
+#      exactly one file.
 #
 # Every offending POM line and artifact is named. Exit code 1 when the gate fails.
 #
-# Usage: snapshot-gate.sh [--jar target/app.jar] [--skip-build]
+# Usage: snapshot-gate.sh [--jar 'target/*.jar'] [--skip-build]
 #   --skip-build   run only check 1 (and 3): no Maven run. For a quick look by hand.
 # Environment:
 #   GATE_MAVEN_GOALS   Maven goals run before the dependency list (default: verify)
@@ -37,7 +39,7 @@ error() { echo "::error title=Release gate::$*"; }
 failed=false
 
 # ---- 1. The POMs ----------------------------------------------------------------------------
-pom_hits=$(git ls-files -z -- 'pom.xml' '*/pom.xml' | xargs -0 -r grep -n -- '-SNAPSHOT' || true)
+pom_hits=$(git ls-files -z -- 'pom.xml' '*/pom.xml' | xargs -0 -r grep -Hn -- '-SNAPSHOT' || true)
 if [ -n "$pom_hits" ]; then
   failed=true
   error "A pom.xml still has a -SNAPSHOT version. A release is built only on release versions."
@@ -68,7 +70,13 @@ fi
 
 # ---- 3. The built jar (services) --------------------------------------------------------------
 if [ -n "$jar" ]; then
-  [ -f "$jar" ] || { error "Jar not found: $jar"; exit 1; }
+  # shellcheck disable=SC2206
+  jars=( $jar )   # unquoted on purpose: resolves a pattern such as target/*.jar
+  if [ "${#jars[@]}" -ne 1 ] || [ ! -f "${jars[0]}" ]; then
+    error "Expected exactly one jar for '$jar', found: ${jars[*]}"
+    exit 1
+  fi
+  jar=${jars[0]}
   jar_hits=$(unzip -Z1 "$jar" | grep -E '^BOOT-INF/lib/.*-SNAPSHOT' || true)
   if [ -n "$jar_hits" ]; then
     failed=true

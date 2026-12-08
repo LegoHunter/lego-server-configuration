@@ -104,7 +104,8 @@ reference implementations.
 | push to `feature/**` | tests, image `quay.io/tvattima/<service>:<pushed sha>` (expires after 26 weeks), deploy | `services-sandbox` (the live preview of the feature branch being worked on; the latest push wins) |
 | PR `feature/*` -> `develop` | tests only, on the branch merged with the latest `develop` | - |
 | PR merged into `develop` | tests on the merge commit, then the **only** image build for that commit: `quay.io/tvattima/<service>:dev-<merge sha>` (no expiry), deployed by digest - only if `DEPLOY_DEV_ENABLED` is `true` | `services-dev` |
-| PR `develop` -> `main` merged (the push of its merge commit to `main`) | **waits for the owner's approval** (the `prod` Environment), then **no rebuild** (build once, promote by digest): checks `main` has exactly the code of the merged `develop` commit, adds the tag `prod-<main sha>` to that commit's DEV image and deploys the same digest from the PROD runner - only if `DEPLOY_PROD_ENABLED` is `true`. Fails if DEV never built that commit. | `services-prod` |
+| push to `release/**` (HOMELAB-180) | tests against the **release versions** of the libraries, the release gate (no `-SNAPSHOT` in any `pom.xml`, resolved dependency or library inside the jar), then the **only** image build for that commit: `quay.io/tvattima/<service>:rc-untested-<sha>` (no expiry), deployed by digest and smoke-checked. Only then *Release candidate ready* adds the tag `rc-<sha>`. The gate always runs; the image, the deploy and the `rc-<sha>` tag only if `DEPLOY_DEV_ENABLED` is `true` | `services-dev` |
+| PR `release/*` -> `main` merged (the push of its merge commit to `main`) | **waits for the owner's approval** (the `prod` Environment), then **no rebuild** (build once, promote by digest): repeats the gate on the POMs of `main`, checks `main` has exactly the code of the merged release commit, adds the tag `prod-<main sha>` to that commit's `rc-<sha>` image and deploys the same digest from the PROD runner - only if `DEPLOY_PROD_ENABLED` is `true`. Fails if the commit has no `rc-<sha>` image. | `services-prod` |
 
 Every deploy ends with a **smoke check** (E10): `https://<host from the IngressRoute>/actuator/health/readiness`
 must return 200 with `"status":"UP"` within 2 minutes, which checks DNS, Traefik, TLS and the
@@ -113,10 +114,11 @@ failed-workflow notification to whoever pushed or merged (check your GitHub noti
 Actions). So every service must expose `/actuator/health/readiness` through its IngressRoute.
 
 Every deploy pins the image by digest (`quay.io/tvattima/<service>@sha256:...`), so PROD runs
-byte-for-byte the image DEV ran. Consequences: release to PROD only by merging `develop` into `main`
-with a **merge commit** (never squash or rebase, never commit to `main` directly: PROD refuses any
-`main` commit that is not a merge whose second parent is on `develop`), and keep the DEV gate open
-whenever the PROD gate is open.
+byte-for-byte the image DEV ran. Consequences: release to PROD only by merging a `release/*` branch
+into `main` with a **merge commit** (never squash or rebase, never commit to `main` directly, never
+merge `develop` into `main`: PROD refuses any `main` commit that is not a merge whose second parent
+has a release candidate image), and keep the DEV gate open whenever the PROD gate is open. The
+procedure is in [Service releases](#service-releases-homelab-180).
 
 A feature push or PR that changes only documentation (`*.md`, `docs/**`, `LICENSE`) skips the
 build, tests, image and deploy; merges into `develop`/`main` are never skipped. Each environment
@@ -145,7 +147,9 @@ on:
   push:
     branches:
       - 'feature/**'
-      # PROD: the push of the develop -> main merge commit (HOMELAB-29).
+      # Release candidate: tests and release gate, image, DEV deploy (HOMELAB-180).
+      - 'release/**'
+      # PROD: the push of the release -> main merge commit (HOMELAB-29).
       - main
   pull_request:
     branches:
@@ -238,12 +242,58 @@ and run its `helm upgrade` ([../github-runner/README.md](../github-runner/README
 To trial a pipeline change, point one service's feature branch at the pipeline's feature branch
 (`...k8s-service-pipeline.yml@feature/<branch>`), and switch back to `@develop` before merging.
 
+### Service releases (HOMELAB-180)
+
+The owner's rule: **a PROD deployment is built only on release versions of the LCMS libraries, never
+on a SNAPSHOT.** `develop` and DEV may use SNAPSHOTs. So a service is not released by merging
+`develop` into `main`; it is released from a branch on which every version is a release version:
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| 1. Release ticket | by hand | One Jira ticket per release, or per release train when related libraries and services go to PROD together. Assignee Claude, reporter the owner. Its key names the branches, commits and pull requests. |
+| 2. Libraries first | [Library releases](#library-releases-homelab-180) | Every library the service names as `X.Y.Z-SNAPSHOT` must have its release `X.Y.Z` published. |
+| 3. Prepare | `release-prepare.sh <key>` | Cuts `release/<key>` from `develop`. One commit turns every `X.Y.Z-SNAPSHOT` in the POMs into `X.Y.Z`, the service's own version included. No commit if the POMs hold no SNAPSHOT. |
+| 4. Release candidate | push to `release/**` | Tests against the release libraries; the release gate; the image `rc-untested-<sha>`; deploy to DEV and smoke check; then *Release candidate ready* tags the image `rc-<sha>`. |
+| 5. Pull request into `main` | by hand | Titled `<key>: Release <service>`. Wait for *Release candidate ready*. Merge with **Create a merge commit**, not squash or rebase. |
+| 6. PROD | push to `main` | Pauses for the approval of the `prod` Environment. Then the gate on `main`'s POMs, the promotion of the `rc-<sha>` image, the deploy, the smoke check and the Release page with its *Libraries* section. |
+| 7. Back-merge | `release-backmerge.sh <key>` | Branch `backmerge/<key>`: `main` merged back into `develop`. Pull request into `develop`, merged with a merge commit. |
+
+Rules:
+
+- **The gate** ([../.github/scripts/snapshot-gate.sh](../.github/scripts/snapshot-gate.sh)) fails on
+  any `-SNAPSHOT`: in a `pom.xml` (even in a comment), in a resolved dependency, direct or
+  transitive, and in the jar's `BOOT-INF/lib`. It names each one. To fix a refused release: release
+  the library it names ([Library releases](#library-releases-homelab-180)), then cut the release
+  branch again.
+- **Only `rc-<sha>` reaches PROD.** That tag exists only for a release commit that passed the gate
+  and whose image ran in DEV. A `develop` -> `main` merge has none and is refused, as is a release
+  branch pushed while the DEV gate was shut.
+- **What `develop` holds after a release** (owner, 2026-12-08): the release versions, not SNAPSHOTs.
+  A service names a library SNAPSHOT only while it needs code of that library that is not released
+  yet, and such a SNAPSHOT means: release that library before the service. Where `develop` moved a
+  version after the release branch was cut, the back-merge keeps `develop`'s line.
+- **The back-merge is not optional.** Without it the next release branch conflicts with `main` in
+  `pom.xml`.
+- **No hotfix branch.** A fix goes through SANDBOX, DEV and PROD like any other change, so a release
+  branch is always cut from `develop`.
+- **DEV after a release branch push** runs the release build until the next feature merge into
+  `develop`.
+
+Run the scripts from the root of a clean clone of the service, for example
+`bash ../lego-server-configuration/.github/scripts/release-prepare.sh HOMELAB-190`. They tell a
+service from a library by `kubernetes/Containerfile`.
+
+**One-time setup of a service:** add `'release/**'` to the push branches of
+`build-test-deploy.yml` (see [CI caller](#ci-caller)). Optional and for the repository admin: a
+branch protection rule on `main` that requires the check *pipeline / Release candidate ready*, so
+the merge button stays off until the release candidate ran in DEV.
+
 ### Releases (HOMELAB-127)
 
-Every successful PROD deploy ends with `prod-release`, which tags the `develop` -> `main` merge
+Every successful PROD deploy ends with `prod-release`, which tags the `release/*` -> `main` merge
 commit and creates a **GitHub Release** for it (the repository's *Releases* page). Nothing is
-committed to any branch: `prod-promote` refuses a `main` whose code differs from `develop`, so a
-`CHANGELOG.md` written to `main` would block the next release.
+committed to any branch: `prod-promote` refuses a `main` whose code differs from the release branch,
+so a `CHANGELOG.md` written to `main` would block the next release.
 
 - **Tag:** `vYYYY.MM.DD` (America/New_York date of the release), then `vYYYY.MM.DD.2`, `.3` for
   more releases the same day. Title: `<service> <tag>`.
@@ -252,8 +302,11 @@ committed to any branch: `prod-promote` refuses a `main` whose code differs from
      previous release tag, grouped by Jira work type, with summary and status. Commit bodies are
      ignored, because they may name keys only as examples. Keys anywhere in the subject count, so
      older subjects ending in `(HOMELAB-<n>)` are found too.
-  2. *Image*: `quay.io/tvattima/<service>:prod-<sha>`, its digest and the released `develop` commit.
-  3. GitHub's generated list of the pull requests merged since the previous release.
+  2. *Image*: `quay.io/tvattima/<service>:prod-<sha>`, its digest and the released commit.
+  3. *Libraries* (HOMELAB-180): the LCMS libraries inside the image with their versions, read from
+     the image's `io.legohunter.lcms.libraries` label. The `library-groups` input of the pipeline
+     names the Maven group ids that count as LCMS libraries.
+  4. GitHub's generated list of the pull requests merged since the previous release.
 - **Re-runs:** if the merge commit already has its tag and Release, the job does nothing.
 - **Jira never blocks a release:** with no token, a refused token or Jira unreachable, the Release
   is created with the keys only and the run shows a warning.
@@ -446,7 +499,7 @@ Trial a change the same way as the service pipeline: point one library's feature
 ### Library releases (HOMELAB-180)
 
 A PROD deployment is built only on **release versions** of the LCMS libraries, never on a SNAPSHOT.
-`develop` and DEV stay on SNAPSHOTs. So the libraries that services ship to PROD also publish
+`develop` and DEV may use SNAPSHOTs. So the libraries that services ship to PROD also publish
 release versions: lego-data, lego-imaging, bricklink-rest, bricklink-ajax and shipstation-rest.
 The other libraries publish SNAPSHOTs only and need none of this.
 
@@ -460,8 +513,8 @@ A release is cut on a branch, published from `main` after an approval, and then 
 | 4. Pull request into `main` | by hand | Titled `<key>: Release <library> <version>`. Merge with **Create a merge commit**, not squash or rebase. |
 | 5. Publish | push to `main` | Pauses for the approval of the `release` Environment. Then repeats the gate and publishes the version to GitHub Packages. |
 | 6. Release notes | after the publish | Tags the `main` commit `v<version>` and creates the GitHub Release: the Jira tickets from the commit subjects since the previous tag, the Maven coordinates of every module, GitHub's list of pull requests. |
-| 7. Back-merge | `release-backmerge.sh <key>` | Branch `backmerge/<key>-<version>`: `main` merged back into `develop`, then the POMs return to SNAPSHOTs with the library's version moved to the next one (`1.1.0` -> `1.1.1-SNAPSHOT`, or `--next`). Pull request into `develop`; its merge publishes the new SNAPSHOT. |
-| 8. Consumers | by hand | Every consumer still on `X.Y.Z-SNAPSHOT` now builds against a SNAPSHOT nobody publishes any more. Move their `develop` to the new SNAPSHOT. |
+| 7. Back-merge | `release-backmerge.sh <key>` | Branch `backmerge/<key>-<version>`: `main` merged back into `develop`, then the library's own version moves to the next SNAPSHOT (`1.1.0` -> `1.1.1-SNAPSHOT`, or `--next`). Its LCMS dependencies stay on the release versions. Pull request into `develop`, merged with a merge commit; its merge publishes the new SNAPSHOT. |
+| 8. Consumers | by hand | Every consumer still on `X.Y.Z-SNAPSHOT` now builds against a SNAPSHOT nobody publishes any more. Move their `develop` to the **release version** `X.Y.Z` (owner, 2026-12-08). A consumer moves to the new SNAPSHOT only when it needs library code that is not released yet. |
 
 Rules:
 
