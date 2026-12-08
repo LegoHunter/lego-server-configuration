@@ -297,6 +297,94 @@ serverFiles:
                 Check the CronJob mysql-backup/mysql-backup.
                 Runbook: lego-server-configuration/mysql/backup/README.md
 
+      # rasppi5-01 is the MySQL server of every environment and the administration host. It is not a
+      # cluster node; Prometheus reads its node_exporter through the scrape job
+      # rasppi5-01-node-exporter (prometheus-values.yaml). MySQL's data and binary logs are on the
+      # root filesystem. Thresholds and times were chosen by the owner on 2026-12-08.
+      # What to do for each alert: rasppi5-01-node-exporter/README.md
+      - name: rasppi5-01-host
+        rules:
+          # Root filesystem below 15% free. The second condition keeps this rule quiet once the
+          # critical rule below takes over, so only one of the two is firing.
+          - alert: MysqlHostDiskSpaceLow
+            expr: >-
+              (node_filesystem_avail_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}
+              / node_filesystem_size_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}) < 0.15
+              and
+              (node_filesystem_avail_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}
+              / node_filesystem_size_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}) >= 0.05
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: The MySQL host's disk is filling up
+              description: >-
+                rasppi5-01's root filesystem, which holds MySQL's data and binary logs, has
+                {{ $value | humanizePercentage }} free (below 15%).
+                Runbook: lego-server-configuration/prometheus/rasppi5-01-node-exporter/README.md
+
+          - alert: MysqlHostDiskSpaceCritical
+            expr: >-
+              (node_filesystem_avail_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}
+              / node_filesystem_size_bytes{job="rasppi5-01-node-exporter", mountpoint="/"}) < 0.05
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: The MySQL host's disk is almost full
+              description: >-
+                rasppi5-01's root filesystem, which holds MySQL's data and binary logs, has
+                {{ $value | humanizePercentage }} free (below 5%). MySQL stops accepting writes
+                when it is full.
+                Runbook: lego-server-configuration/prometheus/rasppi5-01-node-exporter/README.md
+
+          # Prometheus cannot read the host's metrics: the host is down or unreachable, or
+          # node_exporter has stopped. absent() covers the scrape job itself going missing.
+          - alert: MysqlHostMetricsDown
+            expr: >-
+              up{job="rasppi5-01-node-exporter"} == 0
+              or absent(up{job="rasppi5-01-node-exporter"})
+            for: 3m
+            labels:
+              severity: critical
+            annotations:
+              summary: The MySQL host is not reporting metrics
+              description: >-
+                Prometheus has not been able to read rasppi5-01's host metrics for 3 minutes. The
+                host is down or unreachable, or node_exporter has stopped. Check that MySQL is
+                still reachable.
+                Runbook: lego-server-configuration/prometheus/rasppi5-01-node-exporter/README.md
+
+          - alert: MysqlHostMemoryLow
+            expr: >-
+              (node_memory_MemAvailable_bytes{job="rasppi5-01-node-exporter"}
+              / node_memory_MemTotal_bytes{job="rasppi5-01-node-exporter"}) < 0.10
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: The MySQL host is low on memory
+              description: >-
+                rasppi5-01 has had {{ $value | humanizePercentage }} of its memory available
+                (below 10%) for 5 minutes.
+                Runbook: lego-server-configuration/prometheus/rasppi5-01-node-exporter/README.md
+
+          # systemd's view of mysql.service, from node_exporter's systemd collector. It needs the
+          # host to be reporting; a host that is down is MysqlHostMetricsDown.
+          - alert: MysqlServiceDown
+            expr: >-
+              node_systemd_unit_state{job="rasppi5-01-node-exporter", name="mysql.service",
+              state="active"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: MySQL is not running
+              description: >-
+                systemd on rasppi5-01 has reported mysql.service as not active for 2 minutes.
+                Every LCMS environment depends on this server.
+                Runbook: lego-server-configuration/prometheus/rasppi5-01-node-exporter/README.md
+
       - name: public-ip-watch
         rules:
           # The watch runs every 15 minutes and reports each completed run. No report for an hour

@@ -12,6 +12,7 @@ node-exporter and kube-state-metrics). It is not the Prometheus operator, so the
 | `01-pushover-external-secret.yaml` | The Pushover credentials, from Infisical Global into `monitoring/alertmanager-pushover`. |
 | `02-alertmanager-ingress.yaml` | Alertmanager's web page at `https://alertmanager.internal.legohunter.io`: certificate and route. Shows firing alerts; alerts are silenced there. The link in each Pushover message opens it (home network or VPN). |
 | `public-ip-watch/` | The CronJob that reports a change of the home's public IP address. |
+| `rasppi5-01-node-exporter/` | Host metrics for rasppi5-01, the MySQL host, which is not a cluster node: the install script for node_exporter, and the runbook for its alerts. |
 
 ## How alerts work
 
@@ -34,6 +35,11 @@ To add an alert, add a rule to `prometheus-alerting-values.yaml` and run the Hel
 | `BricklinkGatewayMetricsDown` | Prometheus has not been able to read a gateway's metrics for 15 minutes | Check the pod and its NetworkPolicy |
 | `MysqlBackupMissing` | A schema's last stored dump is more than 26 hours old | `../mysql/backup/README.md`, "A backup is missing" |
 | `MysqlBackupNotReporting` | Fewer than 5 schemas have reported a stored dump for over a day (also after the Pushgateway lost its values and a night passed) | `../mysql/backup/README.md`, "A backup is missing" |
+| `MysqlHostDiskSpaceLow` | rasppi5-01's root filesystem (MySQL data and binary logs) has less than 15% free for 15 minutes | `rasppi5-01-node-exporter/README.md`, "The disk is filling up" |
+| `MysqlHostDiskSpaceCritical` | The same filesystem has less than 5% free for 5 minutes | `rasppi5-01-node-exporter/README.md`, "The disk is filling up" |
+| `MysqlHostMetricsDown` | Prometheus has not been able to read rasppi5-01's host metrics for 3 minutes | `rasppi5-01-node-exporter/README.md`, "The host is not reporting" |
+| `MysqlHostMemoryLow` | rasppi5-01 has less than 10% of its memory available for 5 minutes | `rasppi5-01-node-exporter/README.md`, "Memory is low" |
+| `MysqlServiceDown` | systemd on rasppi5-01 reports `mysql.service` not active for 2 minutes | `rasppi5-01-node-exporter/README.md`, "MySQL is not running" |
 
 `BricklinkApiCredentialsRejected` reads the counter
 `bricklink_api_credentials_rejected_total{source}`, which lego-data-ingress exports for each of its
