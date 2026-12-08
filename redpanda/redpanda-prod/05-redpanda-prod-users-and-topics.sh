@@ -31,7 +31,6 @@ TOPICS=(
   prod-upload-bricklink-category:3
   prod-upload-rebrickable-catalog:3
   prod-upload-rebrickable-theme:3
-  prod-photo-upload-entry:3
   prod-bricklink-catalog-entry:3
   prod-bricklink-category-entry:3
   prod-rebrickable-catalog-entry:3

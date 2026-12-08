@@ -15,10 +15,6 @@
 #                publishes bucket events onto sandbox-s3-events)
 #   devconsumer  read, describe on the topic and on <topic>-group
 #
-# Not in the list: sandbox-photo-upload-entry. application-sandbox.yml names it, but the broker did
-# not have it on 2026-11-26, and this script does not create what SANDBOX has been running without.
-# Add it here if it is found to be needed.
-#
 # Run it where kubectl can read Secrets in redpanda-dev and exec into its pods (an admin context):
 #   KUBE_CONTEXT=lcms-admin ./07-sandbox-ingress-topics.sh
 # The admin password comes from the Secret redpanda-dev/redpanda-dev-superusers, which

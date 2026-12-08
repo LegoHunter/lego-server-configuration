@@ -39,7 +39,7 @@ Each step is applied with `lcms-admin`, on the owner's authorization.
 | 2 | `kubectl apply -f 02-redpanda-prod-ip-pool.yaml` | `kubectl get ipaddresspool -n metallb-system` |
 | 3 | `kubectl apply -f 03-redpanda-prod-external-secrets.yaml` | Both ExternalSecrets show `SecretSynced`; `redpanda-users` has 3 keys and `redpanda-prod-superusers` has `superusers.txt` (check key names only) |
 | 4 | `kubectl apply -f 04-redpanda-prod-cluster.yaml` | The `redpanda-prod` CR is Ready; pods 0–2 are Running on 05/06/10 (`-o wide`); 3 PVCs of 100Gi; the external cert is Ready |
-| 5 | `./05-redpanda-prod-users-and-topics.sh` | The script's final listing shows 3 users, 12 `prod-*` topics and the prefixed ACLs |
+| 5 | `./05-redpanda-prod-users-and-topics.sh` | The script's final listing shows 3 users, 13 `prod-*` topics and the prefixed ACLs |
 | 6 | `kubectl get svc -n redpanda-prod -l repdanda.com/type=loadbalancer` | Read which IP each `lb-redpanda-prod-N` got, then add `redpanda-prod-N.prod.internal.legohunter.io` → that IP in Technitium |
 | 7 | `kubectl apply -f redpanda-prod-console/console.yaml` | The certificate is Ready, and the console URL loads and shows 3 brokers |
 
