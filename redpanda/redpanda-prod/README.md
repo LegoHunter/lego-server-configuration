@@ -58,10 +58,11 @@ serves its own Let's Encrypt certificate.
 5. They had been in the script since HOMELAB-178 but the script had not been run against PROD. The
 cluster now has 14 `prod-*` topics; users and ACLs did not change.
 
-**Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 as a rolling upgrade, one broker at a
-time, in about two minutes. Continuous balancing was switched off first
+**Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 and then to v26.2.8, each as a rolling
+upgrade, one broker at a time, in about two minutes. Continuous balancing was switched off first
 (`partition_autobalancing_mode: node_add`, `core_balancing_continuous: false`), because it needs an
-enterprise licence and blocks the upgrade to 26.2.
+enterprise licence and blocks a feature-release upgrade. The 26.2 upgrade finalized by itself, so
+the cluster cannot go back to 26.1. The console went from v3.14.0 to v3.15.0.
 
 **Traefik gotcha:** Traefik runs with `--providers.kubernetescrd.ingressClass=traefik`, so every
 IngressRoute needs the annotation `kubernetes.io/ingress.class: traefik`. Without it, the route is
@@ -80,7 +81,7 @@ After step 4, check the operator's chosen values:
 - **The console password is not in a ConfigMap.** It comes from the `KAFKA_SASL_PASSWORD`
   environment variable. Dev's console has done the same since 2026-12-07.
 - **Pinned, newer images** at the time: Redpanda `v26.1.17` and console `v3.14.0`, while dev ran
-  v26.1.6 and console `:latest`. Since 2026-12-07 both clusters run the pinned v26.1.21
-  (HOMELAB-49); the move to 26.2 is still to come.
+  v26.1.6 and console `:latest`. Since 2026-12-07 both clusters run the same pinned versions:
+  Redpanda v26.2.8 and console v3.15.0 (HOMELAB-49).
 - **No external-dns annotation.** DNS records are added by hand in Technitium.
 - **Users, topics and ACLs are scripted.** Dev's exist only in the broker.

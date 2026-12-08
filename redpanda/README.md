@@ -4,6 +4,11 @@
 |---|---|
 | `redpanda-dev/` | The live `redpanda-dev` cluster, shared by SANDBOX and DEV, as deployed (copied from rasppi5-01, 2026-11-07) |
 | `redpanda-prod/` | The dedicated PROD cluster (HOMELAB-47), with step-by-step commissioning |
+| `operator/` | The operator that manages both clusters: its Helm values and how to upgrade it |
+
+**Versions (2026-12-07, HOMELAB-49):** operator 26.2.7, both clusters Redpanda v26.2.8, both
+consoles v3.15.0. Every image is pinned by tag. Upgrade order: operator first, then dev, then prod;
+see `operator/README.md`.
 
 Everything below is the original install log for redpanda-dev, kept for history. The topic,
 user and ACL commands in it do not match what lego-data-ingress uses today; see each folder's
