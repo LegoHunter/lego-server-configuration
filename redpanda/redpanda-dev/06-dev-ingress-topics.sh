@@ -32,7 +32,6 @@ TOPICS=(
   dev-upload-bricklink-category
   dev-upload-rebrickable-catalog
   dev-upload-rebrickable-theme
-  dev-photo-upload-entry
   dev-bricklink-catalog-entry
   dev-bricklink-category-entry
   dev-rebrickable-catalog-entry

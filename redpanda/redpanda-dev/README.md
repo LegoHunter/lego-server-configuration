@@ -54,9 +54,6 @@ safe to re-run: it leaves existing topics as they are and re-creating an ACL cha
     (HOMELAB-178, 3 partitions each): the load of LEGO's wooden toys catalog. The first receives the
     routed bucket event for a capture file, the second carries one message per catalog entry. DEV
     and PROD have the same pair with their own prefix.
-  - `sandbox-photo-upload-entry` is named in ingress's `application-sandbox.yml` but the broker does
-    not have it (2026-11-26). DEV has `dev-photo-upload-entry`. Not created here; see the note in
-    `07-sandbox-ingress-topics.sh`.
   - `dev-s3-events` (HOMELAB-54, `05-dev-s3-events-topic.sh`) and the `dev-*` application topics
     (HOMELAB-57, `06-dev-ingress-topics.sh`), 3 partitions each.
   - `dev-test-topic`: a leftover test topic. Its consumer group has no ACL.
