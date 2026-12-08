@@ -58,6 +58,10 @@ serves its own Let's Encrypt certificate.
 5. They had been in the script since HOMELAB-178 but the script had not been run against PROD. The
 cluster now has 14 `prod-*` topics; users and ACLs did not change.
 
+**Topic removed 2026-12-08 (HOMELAB-179):** `prod-photo-upload-entry`, which no code in ingress
+produced to or consumed from. It held no messages and had no consumer group. The cluster now has 13
+`prod-*` topics; users and ACLs did not change.
+
 **Upgraded 2026-12-07 (HOMELAB-49):** v26.1.17 to v26.1.21 and then to v26.2.8, each as a rolling
 upgrade, one broker at a time, in about two minutes. Continuous balancing was switched off first
 (`partition_autobalancing_mode: node_add`, `core_balancing_continuous: false`), because it needs an
