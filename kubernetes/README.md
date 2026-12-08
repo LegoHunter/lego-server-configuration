@@ -1,5 +1,7 @@
 ## Kubernetes
 
+**Upgrading k3s and the join token:** see [k3s-upgrade/README.md](k3s-upgrade/README.md) (HOMELAB-191).
+
 Use Techno Tim's Ansible scripts to setup k3s cluster:
 Video: https://www.youtube.com/watch?v=CbkEWcUZ7zM
 Notes: https://technotim.live/posts/k3s-etcd-ansible/
