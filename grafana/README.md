@@ -79,8 +79,9 @@ No provisioning config loads it.
 | File | Dashboard | What it covers |
 | --- | --- | --- |
 | `lego-data-ingress.json` | Lego Data Ingress - Pipelines | lego-data-ingress service health, photo ingestion, Flickr sync, HTTP/Kafka, the Pricing Plane (including pricing data-quality gaps), the Reprice job (latest decision per listing with its guard outcome, and its sync hand-offs), and the marketplace reconciliation and lower-environment lot audit |
+| `rasppi5-01-host.json` | rasppi5-01 - MySQL host | Host metrics of rasppi5-01, the MySQL and administration host (HOMELAB-123): whether it reports and `mysql.service` is active, root disk and memory against their alert thresholds, CPU, load, disk I/O and network. Prometheus only; uid `rasppi5-01-host` |
 
-Import over the existing dashboard: the file keeps its original `uid`
+For `lego-data-ingress.json`, import over the existing dashboard: the file keeps its original `uid`
 (`lego-data-ingress-photo-pipeline`, from before the file was renamed), so Grafana replaces the
 dashboard in place instead of creating a copy. Choose the Prometheus data source for
 `DS_PROMETHEUS` and the Loki data source for `DS_LOKI` when asked. The **Reprice** row's two tables

@@ -164,6 +164,18 @@ scrapeConfigs:
     static_configs:
     - targets:
       - localhost:9090
+  # rasppi5-01 (MySQL and administration host, HOMELAB-123). It is not a cluster node, so the
+  # node-exporter DaemonSet does not cover it; it runs node_exporter as a systemd service
+  # (rasppi5-01-node-exporter/install-node-exporter.sh). The label node matches the label the
+  # cluster nodes' node-exporter series carry. Added by hand; not part of the recovered values.
+  rasppi5-01-node-exporter:
+    enabled: true
+    job_name: ""
+    static_configs:
+    - labels:
+        node: rasppi5-01
+      targets:
+      - 10.0.2.51:9100
 server:
   image:
     repository: prom/prometheus
