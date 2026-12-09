@@ -57,7 +57,7 @@ folder.
 | 2 | `git clone --depth 1 --branch RELEASE.2026-10-26T00-00-00Z https://github.com/pgsty/silo`, then `helm upgrade --install silo-logs silo/helm/silo -n monitoring -f 02-silo-logs-values.yaml` | 4 pods Running on 05/06/07/09; 16 PVCs of 10Gi; 16/16 drives online; bucket `loki-logs`, user `loki`, policy `loki` |
 | 3 | Bulk copy, Loki still running: `kubectl apply -f 03-silo-logs-copy-from-minio-loki.yaml`, wait for the Job, read its log | The Job completes. Source and destination `mc du` are close; they cannot match exactly while Loki writes |
 | 4a | **Cutover starts: stop Loki.** `kubectl scale statefulset/loki-write statefulset/loki-backend deployment/loki-read -n monitoring --replicas=0` | No `loki-write`, `loki-backend` or `loki-read` pod is left. Nothing writes to minio-loki any more |
-| 4b | Final copy: `kubectl delete job silo-logs-copy -n monitoring`, apply `03-…` again, wait, read the log | Source and destination `mc du` match exactly (size and object count) |
+| 4b | Final copy: `kubectl delete job silo-logs-copy -n monitoring`, apply `03-…` again, wait, read the log | Source and destination `mc du` sizes match, and the destination has at least as many objects (see the lesson in the commissioning record) |
 | 4c | Switch Loki: `helm upgrade loki grafana/loki -n monitoring --version 6.44.0 -f ../../grafana/loki/loki-values.yaml` | The upgrade also brings the replicas back. All Loki pods Running and Ready |
 | 5 | Checks | See below |
 
@@ -102,7 +102,25 @@ there once, and on the owner's go-ahead.
 
 ## Commissioning record
 
-(To be filled in as the steps are run.)
+2026-12-08 (evening, US Eastern; 2026-12-09 01:30 to 01:50 UTC), on the owner's authorization for steps 0 to 5:
+- **Step 0:** the server accepted everything. The Loki dry run changed only the endpoint (two places) and added `rejoin_interval: 1m` under memberlist.
+- **Step 1:** the three ExternalSecrets synced once the owner had created the two Infisical Global entries.
+- **Step 2:** `silo-logs` installed (Helm revision 1). 4 pods Running on rasppi5-06/07/05/09; 16 PVCs of 10Gi.
+- **Step 3, bulk copy:** 2.75 GiB transferred in 6m56s. Source 2.8 GiB, 60,761 objects; destination 2.8 GiB, 60,774 objects.
+- **Step 4, cutover:**
+  - **4a:** Loki's write, backend and read pods stopped at 01:43 UTC.
+  - **4b:** the final copy transferred 2.37 MiB in 30 s. Source 60,761 objects, destination 60,789. The sizes match (2.8 GiB); the counts do not, see the lesson below.
+  - **4c:** Loki upgraded to Helm revision 5; all pods Ready at 01:45 UTC. Loki was down for about two and a half minutes.
+- **Step 5, checks:**
+  - every pod's `/memberlist` lists 5 members; the ring shows `loki-write-0` ACTIVE;
+  - `loki-write-0` replayed its write-ahead log without errors;
+  - no error is logged after the first minutes (the startup errors were "empty ring" and cancelled requests while the pods started);
+  - the canary reports nothing missing;
+  - through the gateway, tenant `legohunter.io`: new lines arrive for every namespace, and one-hour windows 3 and 20 days back return about 125,000 and 122,000 lines (copied history);
+  - the compactor ran on silo-logs and new index tables were uploaded;
+  - the ConfigMap names silo-logs and holds only the `${LOKI_S3_�}` placeholders.
+- **Not done yet:** R1 to R6. minio-loki and the operator still run, unused. Rollback target: Loki Helm revision 4.
+- **Lesson:** the object counts cannot match exactly, even with Loki stopped. The compactor replaced index files on minio-loki between the two copies, and `mc mirror` without `--remove` keeps the replaced files on silo-logs (28 extra objects). They are harmless: the chunks they name were copied too, and the compactor on silo-logs merges them. Step 4b's check is "sizes match and the destination has at least as many objects".
 
 ## Notes
 
