@@ -1,0 +1,122 @@
+# Helm values for silo-logs: the S3 store behind Loki (HOMELAB-58), replacing the MinIO tenant
+# monitoring/minio-loki. Release "silo-logs" in the namespace monitoring.
+#
+# Chart: helm/silo from github.com/pgsty/silo at tag RELEASE.2026-10-26T00-00-00Z (chart 7.0.3),
+# the same as silo-dev and silo-prod.
+#
+#   Layout     distributed: 4 servers x 4 drives x 10Gi = 160 GiB raw, about 120 GiB usable
+#              (EC:4 over 16 drives). minio-loki used 11 GiB of its 320 GiB raw when this was
+#              sized (2026-12-08), with retention already in force (30 days by default, 60 for PROD).
+#   Placement  rasppi5-05, -06, -07, -09, one server per node: the nodes minio-loki runs on. Each
+#              gives back 80Gi of topolvm space when minio-loki is retired and uses 40Gi here.
+#   Growth     add a second pool at about 70% full; Silo does not grow by enlarging drives
+#   Bucket     loki-logs, the name Loki already uses (chunks, ruler and admin share it)
+#   User       loki, limited to that bucket
+#   Access     in-cluster only: http://silo-logs.monitoring.svc.cluster.local:9000. No Traefik
+#              route and no DNS name. For the console: kubectl port-forward svc/silo-logs-console.
+#   Events     none
+
+image:
+  repository: pgsty/silo
+  tag: RELEASE.2026-10-26T00-00-00Z
+  pullPolicy: IfNotPresent
+
+mcImage:
+  repository: pgsty/mc
+  tag: RELEASE.2026-10-26T00-00-00Z
+  pullPolicy: IfNotPresent
+
+mode: distributed
+replicas: 4
+drivesPerNode: 4
+pools: 1
+
+existingSecret: silo-logs-root
+
+persistence:
+  enabled: true
+  storageClass: topolvm-provisioner
+  accessMode: ReadWriteOnce
+  size: 10Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - rasppi5-05
+                - rasppi5-06
+                - rasppi5-07
+                - rasppi5-09
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app: silo
+            release: silo-logs
+        topologyKey: kubernetes.io/hostname
+
+service:
+  type: ClusterIP
+  port: "9000"
+
+consoleService:
+  type: ClusterIP
+  port: "9001"
+
+ingress:
+  enabled: false
+
+consoleIngress:
+  enabled: false
+
+buckets:
+  - name: loki-logs
+    policy: none
+    purge: false
+    versioning: false
+
+# Loki reads, writes and deletes objects (the compactor applies retention) in its one bucket.
+policies:
+  - name: loki
+    statements:
+      - effect: Allow
+        resources:
+          - "arn:aws:s3:::loki-logs/*"
+        actions:
+          - "s3:GetObject"
+          - "s3:PutObject"
+          - "s3:DeleteObject"
+          - "s3:AbortMultipartUpload"
+          - "s3:ListMultipartUploadParts"
+      - effect: Allow
+        resources:
+          - "arn:aws:s3:::loki-logs"
+        actions:
+          - "s3:GetBucketLocation"
+          - "s3:ListBucket"
+          - "s3:ListBucketMultipartUploads"
+
+users:
+  - accessKey: loki
+    existingSecret: silo-logs-loki-user
+    existingSecretKey: secretKey
+    policy: loki
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+metrics:
+  serviceMonitor:
+    enabled: false

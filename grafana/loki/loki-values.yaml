@@ -1,48 +1,96 @@
+# Helm values of the release "loki" (namespace monitoring, chart grafana/loki 6.44.0).
+#
+#   helm upgrade loki grafana/loki -n monitoring --version 6.44.0 -f grafana/loki/loki-values.yaml
+#
+# Recovered from the cluster on 2026-12-08 with "helm get values" (HOMELAB-58); the copy that was
+# here before was older than the running release (other schema, retention and credentials). Two
+# things differ from the recovered values, both from HOMELAB-58:
+#   - the object store is silo-logs (../../silo/silo-logs/), no longer the MinIO tenant minio-loki;
+#   - memberlist rejoins every minute (see loki.structuredConfig below).
+#
+# Credentials: none in this file. The three Loki components read the S3 user's key from the Secret
+# loki-s3-credentials (an ExternalSecret, ../../silo/silo-logs/01-silo-logs-external-secrets.yaml)
+# into environment variables, and "-config.expand-env=true" makes Loki replace the ${...}
+# placeholders below when it reads its configuration. The ConfigMap holds only the placeholders.
 deploymentMode: SimpleScalable
+
 loki:
+  commonConfig:
+    replication_factor: 1
   storage:
     type: s3
-    s3:
-      #endpoint: http://minio-loki.minio-loki.svc.cluster.local:9000
-      #endpoint: https://api.minio.loki.internal.legohunter.io
-      #endpoint: http://minio.minio-loki.svc.cluster.local:9000
-      endpoint: http://minio.monitoring.svc.cluster.local:80
-      access_key_id: tvattima
-      secret_access_key: <REDACTED>
-      insecure: true
-      s3forcepathstyle: true
     bucketNames:
       chunks: loki-logs
       ruler: loki-logs
       admin: loki-logs
+    s3:
+      endpoint: http://silo-logs.monitoring.svc.cluster.local:9000
+      access_key_id: ${LOKI_S3_ACCESS_KEY_ID}
+      secret_access_key: ${LOKI_S3_SECRET_ACCESS_KEY}
+      insecure: true
+      s3forcepathstyle: true
   schemaConfig:
     configs:
-      - from: "2025-10-27"
-        store: boltdb-shipper
+      - from: "2026-10-01"
+        store: tsdb
         object_store: s3
         schema: v13
         index:
           prefix: loki_index_
           period: 24h
-  retention:
-    enabled: true
-    deletes_enabled: true
-    period: 14d
-  commonConfig:
-    replication_factor: 1
+  compactor:
+    working_directory: /var/loki/compactor
+    retention_enabled: true
+    retention_delete_delay: 2h
+    delete_request_store: s3
   limits_config:
-    max_query_length: 30d
-    max_query_parallelism: 4
     allow_structured_metadata: false
-    retention_period: 24h
+    max_query_length: 1440h
+    max_query_parallelism: 4
     reject_old_samples: true
     reject_old_samples_max_age: 24h
+    # Retention: 30 days, except per environment below.
+    retention_period: 720h
+    retention_stream:
+      - selector: '{namespace="services-sandbox"}'
+        priority: 10
+        period: 168h      # 7 days
+      - selector: '{namespace="services-dev"}'
+        priority: 10
+        period: 336h      # 14 days
+      - selector: '{namespace="services-prod"}'
+        priority: 10
+        period: 1440h     # 60 days
+  # Merged over the configuration the chart builds. Memberlist joins the gossip cluster only at
+  # startup unless it is told to rejoin. On 2026-11-08 a past network blip had left the cluster
+  # split for good and every Grafana query failed with "too many unhealthy instances in the ring"
+  # until the pods were restarted. With rejoin_interval a split heals by itself.
+  structuredConfig:
+    memberlist:
+      rejoin_interval: 1m
+
 write:
   enabled: true
   replicas: 1
+  extraArgs:
+    - -config.expand-env=true
+  extraEnv:
+    - name: LOKI_S3_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: access-key-id
+          optional: false
+    - name: LOKI_S3_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: secret-access-key
+          optional: false
   persistence:
     enabled: true
     size: 10Gi
+    enableStatefulSetAutoDeletePVC: false
   resources:
     requests:
       cpu: 200m
@@ -50,9 +98,25 @@ write:
     limits:
       cpu: 1
       memory: 1Gi
+
 read:
   enabled: true
   replicas: 1
+  extraArgs:
+    - -config.expand-env=true
+  extraEnv:
+    - name: LOKI_S3_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: access-key-id
+          optional: false
+    - name: LOKI_S3_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: secret-access-key
+          optional: false
   resources:
     requests:
       cpu: 100m
@@ -60,6 +124,27 @@ read:
     limits:
       cpu: 500m
       memory: 512Mi
+
+backend:
+  replicas: 3
+  extraArgs:
+    - -config.expand-env=true
+  extraEnv:
+    - name: LOKI_S3_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: access-key-id
+          optional: false
+    - name: LOKI_S3_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: loki-s3-credentials
+          key: secret-access-key
+          optional: false
+  persistence:
+    enableStatefulSetAutoDeletePVC: false
+
 gateway:
   enabled: true
   replicas: 1
@@ -73,3 +158,5 @@ gateway:
     limits:
       cpu: 500m
       memory: 256Mi
+
+lokiCanary: {}

@@ -1,0 +1,74 @@
+# One-off copy of Loki's bucket from the MinIO tenant minio-loki into silo-logs (HOMELAB-58).
+# Both stores and this Job are in the namespace monitoring.
+#
+#   Source       minio-loki, as its root user: the tenant's own config.env (Secret
+#                myminio-env-configuration), sourced inside the pod, never printed.
+#   Destination  silo-logs, as the S3 user "loki", which reaches only the bucket loki-logs. Its key
+#                comes from Infisical through the Secret loki-s3-credentials
+#                (01-silo-logs-external-secrets.yaml).
+#   Copy         mc mirror --preserve; identical objects are skipped, so a second run copies only
+#                what changed since. The first run is the bulk copy while Loki keeps running; the
+#                last run is made while Loki's writers are stopped (README.md, cutover).
+#   --remove     is NOT used: an object the compactor deleted on minio-loki between two runs stays
+#                on silo-logs. Loki ignores chunks its index no longer names, and they are few.
+#   Check        size and object count of the bucket (mc du), source and destination, side by side.
+#                They match exactly only on the run made while Loki is stopped.
+#
+# Run (admin context):
+#   kubectl apply -f 03-silo-logs-copy-from-minio-loki.yaml
+#   kubectl wait --for=condition=complete job/silo-logs-copy -n monitoring --timeout=60m
+#   kubectl logs job/silo-logs-copy -n monitoring
+# To run it again: kubectl delete job silo-logs-copy -n monitoring, then apply again.
+# Delete the Job when the cutover is done; it cannot run once minio-loki is gone.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: silo-logs-copy
+  namespace: monitoring
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: copy
+          image: pgsty/mc:RELEASE.2026-10-26T00-00-00Z
+          env:
+            - name: LOKI_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: loki-s3-credentials
+                  key: access-key-id
+            - name: LOKI_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: loki-s3-credentials
+                  key: secret-access-key
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: minio-loki-env
+              mountPath: /minio-loki-env
+              readOnly: true
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              # Source credentials from the tenant's config.env (export MINIO_ROOT_USER=..., ...).
+              . /minio-loki-env/config.env
+              mc alias set src http://minio.monitoring.svc.cluster.local "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+              mc alias set dst http://silo-logs.monitoring.svc.cluster.local:9000 "$LOKI_ACCESS_KEY" "$LOKI_SECRET_KEY" >/dev/null
+              unset MINIO_ROOT_PASSWORD LOKI_SECRET_KEY
+              echo "== minio-loki buckets"
+              mc ls src
+              echo "== mirror loki-logs"
+              mc mirror --preserve --quiet src/loki-logs dst/loki-logs
+              # mc du prints size and object count; the image has no grep, sed or tail.
+              echo "-- source:      $(mc du src/loki-logs)"
+              echo "-- destination: $(mc du dst/loki-logs)"
+              echo "== done"
+      volumes:
+        - name: minio-loki-env
+          secret:
+            secretName: myminio-env-configuration
