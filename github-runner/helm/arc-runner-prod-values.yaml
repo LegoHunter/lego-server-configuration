@@ -43,4 +43,4 @@ template:
           # Space-separated owner/name of the service repos allowed to deploy to PROD.
           # Adding a service: append it here and run the helm upgrade from ../README.md.
           - name: PROD_RUNNER_ALLOWED_REPOS
-            value: "LegoHunter/lego-data-service LegoHunter/lego-data-ingress"
+            value: "LegoHunter/lego-data-service LegoHunter/lego-data-ingress LegoHunter/bricklink-web-gateway"
