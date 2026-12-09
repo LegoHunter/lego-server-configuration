@@ -274,6 +274,10 @@ Rules:
   version after the release branch was cut, the back-merge keeps `develop`'s line.
 - **The back-merge is not optional.** Without it the next release branch conflicts with `main` in
   `pom.xml`.
+- **The back-merge builds and deploys nothing.** The pull request and DEV jobs only run for
+  `feature/*` branches, so a `backmerge/*` pull request shows no checks and its merge starts no
+  run. DEV keeps the release image, which has the same code; the next feature merge builds on the
+  release versions.
 - **No hotfix branch.** A fix goes through SANDBOX, DEV and PROD like any other change, so a release
   branch is always cut from `develop`.
 - **DEV after a release branch push** runs the release build until the next feature merge into
