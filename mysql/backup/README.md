@@ -9,7 +9,7 @@ NAS (TrueNAS); when it exists, the dumps should also go there. See [Limits](#lim
 
 | | |
 |---|---|
-| What is backed up | `lego_prod_legacy`, `lego_prod`, `lego_sandbox`, `lego_dev`, `marketplace_pricing`. Not `marketplace_pricing_scratch` (trial builds). |
+| What is backed up | `lego_prod_legacy`, `lego_prod`, `lego_sandbox`, `lego_dev`, `marketplace_pricing`. Not `marketplace_pricing_scratch` (trial builds) and not `lego_prod_rehearsal` (see [Left out on purpose](#left-out-on-purpose)). |
 | When | Every night at 03:00 Eastern: CronJob `mysql-backup/mysql-backup` |
 | How | `mysqldump --single-transaction`, one gzip file per schema, each with the binary log position it was taken at |
 | Where | Bucket `mysql-backups` in `silo-prod` (console: https://console.silo.prod.internal.legohunter.io) |
@@ -171,6 +171,15 @@ kubectl logs -n mysql-backup job/mysql-backup-first -c upload
 Add it to `SCHEMAS` in `job/kustomization.yaml` and in `setup-mysql-backup-account.sh`, re-run that
 script (type `keep` at the prompt), apply the job again, and change the `5` in the rule
 `MysqlBackupNotReporting`.
+
+### Left out on purpose
+
+- **`lego_prod_rehearsal`**, the database the legacy PROD migration is rehearsed in (HOMELAB-212). Everything
+  in it can be rebuilt: the schema by the deployer, the catalog by a copy from another environment, and the
+  rest by a run of the migration tool from `lego_prod_legacy`, which is backed up. After a load it holds real
+  names, addresses and purchase history, so leaving it out also keeps that data out of a second place.
+  Do not add it to `SCHEMAS`. The backup account has no rights on it.
+- **`marketplace_pricing_scratch`**, trial builds of the pricing schema.
 
 ## Limits
 
