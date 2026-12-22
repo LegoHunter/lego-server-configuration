@@ -40,6 +40,8 @@ To add an alert, add a rule to `prometheus-alerting-values.yaml` and run the Hel
 | `MysqlHostMetricsDown` | Prometheus has not been able to read rasppi5-01's host metrics for 3 minutes | `rasppi5-01-node-exporter/README.md`, "The host is not reporting" |
 | `MysqlHostMemoryLow` | rasppi5-01 has less than 10% of its memory available for 5 minutes | `rasppi5-01-node-exporter/README.md`, "Memory is low" |
 | `MysqlServiceDown` | systemd on rasppi5-01 reports `mysql.service` not active for 2 minutes | `rasppi5-01-node-exporter/README.md`, "MySQL is not running" |
+| `WithingsScaleSyncNotSucceeding` | The hourly Withings to Garmin sync (CronJob `withings-scale-sync/withings-scale-sync`) has had no successful run for over 3 hours | `README.md` of `LegoHunter/withings-garmin-sync`, "When an alert fires" |
+| `WithingsScaleSyncNeverSucceeded` | That CronJob exists but has never had a successful run, for 3 hours | The same README, "First deployment" |
 
 `BricklinkApiCredentialsRejected` reads the counter
 `bricklink_api_credentials_rejected_total{source}`, which lego-data-ingress exports for each of its
