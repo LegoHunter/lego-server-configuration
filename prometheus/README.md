@@ -42,6 +42,14 @@ To add an alert, add a rule to `prometheus-alerting-values.yaml` and run the Hel
 | `MysqlServiceDown` | systemd on rasppi5-01 reports `mysql.service` not active for 2 minutes | `rasppi5-01-node-exporter/README.md`, "MySQL is not running" |
 | `WithingsScaleSyncNotSucceeding` | The hourly Withings to Garmin sync (CronJob `withings-scale-sync/withings-scale-sync`) has had no successful run for over 3 hours | `README.md` of `LegoHunter/withings-garmin-sync`, "When an alert fires" |
 | `WithingsScaleSyncNeverSucceeded` | That CronJob exists but has never had a successful run, for 3 hours | The same README, "First deployment" |
+| `HpmUpsOnBattery` | The UPS has been on battery for a minute; the shutdown follows at 10 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmDown` | Prometheus has not been able to read the power manager for 10 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmUpsReadingStale` | The power manager has had no trusted UPS reading for over 5 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmShutdownLatched` | A finished shutdown episode has not been reset | `homelab-power-manager/docs/manual-recovery.md`, section 4 |
+| `HpmNotArmed` | The power manager has been unarmed, in dry-run or in maintenance for 30 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmUpsCertificateExpiring` | The UPS card's certificate expires within 30 days | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmUpsNewConnectionFailing` | A new connection to the UPS card has failed for 45 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
+| `HpmTargetUnverified` | The SSH check of a host to be shut down has failed for 45 minutes | `homelab-power-manager/docs/deployment-handbook.md`, "Alerts" |
 
 `BricklinkApiCredentialsRejected` reads the counter
 `bricklink_api_credentials_rejected_total{source}`, which lego-data-ingress exports for each of its
