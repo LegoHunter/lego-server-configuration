@@ -176,6 +176,16 @@ scrapeConfigs:
         node: rasppi5-01
       targets:
       - 10.0.2.51:9100
+  # The Homelab Power Manager on the hpm host, outside the cluster (HOMELAB-233). Its alerts are
+  # the hpm group in prometheus-alerting-values.yaml. Added by hand, like the job above.
+  hpm:
+    enabled: true
+    job_name: ""
+    static_configs:
+    - labels:
+        node: hpm
+      targets:
+      - 10.0.1.71:9788
 server:
   image:
     repository: prom/prometheus

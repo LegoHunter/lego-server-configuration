@@ -439,3 +439,111 @@ serverFiles:
                 The CronJob withings-scale-sync/withings-scale-sync exists but has no successful
                 run. Finish the first deployment.
                 Runbook: withings-garmin-sync/README.md, "First deployment"
+
+      - name: hpm
+        rules:
+          # The Homelab Power Manager (repository LegoHunter/homelab-power-manager) shuts the cluster
+          # down in a long power outage. These say when an outage starts and when the power manager
+          # would not act on it. They cannot fire while the cluster is down, which is accepted
+          # (HOMELAB-233).
+
+          # A heads-up while the shutdown can still be avoided. The minute keeps a flicker quiet.
+          - alert: HpmUpsOnBattery
+            expr: power_manager_ups_on_battery{job="hpm"} == 1
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: The UPS is on battery
+              description: >-
+                Utility power is out. If it stays out, the power manager shuts down the cluster and
+                rasppi5-01 after 10 minutes on battery, and bringing them back is manual.
+
+          - alert: HpmDown
+            expr: up{job="hpm"} == 0 or absent(up{job="hpm"})
+            for: 10m
+            labels:
+              severity: critical
+            annotations:
+              summary: The power manager is not reporting
+              description: >-
+                Prometheus has not been able to read the power manager for 10 minutes, so a power
+                outage may not shut the cluster down. On hpm, check systemctl status
+                homelab-power-manager. Runbook: homelab-power-manager/docs/deployment-handbook.md,
+                "Alerts"
+
+          # Covers every way of losing the card (certificate, password, network, card fault) and a
+          # controller loop that has stopped: each leaves the last trusted reading getting older.
+          - alert: HpmUpsReadingStale
+            expr: time() - power_manager_ups_last_trusted_reading_timestamp_seconds{job="hpm"} > 300
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: The power manager cannot read the UPS
+              description: >-
+                The power manager has had no trusted UPS reading for over 5 minutes, so it cannot
+                see a power outage. Run doctor on hpm. Runbook:
+                homelab-power-manager/docs/deployment-handbook.md, "Alerts"
+
+          # A finished shutdown latches until it is reset by hand, and a deploy does not clear it.
+          - alert: HpmShutdownLatched
+            expr: >-
+              power_manager_shutdown_workflow_complete{job="hpm"} == 1
+              or power_manager_shutdown_workflow_failed{job="hpm"} == 1
+            for: 10m
+            labels:
+              severity: critical
+            annotations:
+              summary: The power manager needs a reset before it protects again
+              description: >-
+                A shutdown episode is finished but not reset, so the power manager will ignore the
+                next outage. After checking the cluster, follow
+                homelab-power-manager/docs/manual-recovery.md section 4.
+
+          - alert: HpmNotArmed
+            expr: power_manager_mutations_armed{job="hpm"} == 0
+            for: 30m
+            labels:
+              severity: warning
+            annotations:
+              summary: The power manager is not armed
+              description: >-
+                The power manager is running unarmed, in dry-run or in maintenance mode, so an
+                outage would not shut the cluster down. Check controller.armed in its configuration.
+
+          - alert: HpmUpsCertificateExpiring
+            expr: power_manager_ups_certificate_expiry_timestamp_seconds{job="hpm"} - time() < 30 * 86400
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: The UPS card's certificate expires soon
+              description: >-
+                The NETWORK-M3 certificate expires in {{ $value | humanizeDuration }}. Renew it
+                (manual, HOMELAB-231); once it expires the power manager cannot read the UPS.
+
+          # A connection that is already open outlives a certificate that has gone bad, so this
+          # can be failing while readings still arrive.
+          - alert: HpmUpsNewConnectionFailing
+            expr: power_manager_ups_new_connection_ok{job="hpm"} == 0
+            for: 45m
+            labels:
+              severity: warning
+            annotations:
+              summary: A new connection to the UPS card fails
+              description: >-
+                The power manager cannot open a new verified connection to the UPS card, so it
+                would lose the UPS at its next restart. Run doctor on hpm and check the card's
+                certificate.
+
+          - alert: HpmTargetUnverified
+            expr: power_manager_target_ssh_ok{job="hpm"} == 0
+            for: 45m
+            labels:
+              severity: warning
+            annotations:
+              summary: The power manager cannot reach a host it has to shut down
+              description: >-
+                {{ $labels.target }}: the SSH check (host key, login and hostname) has failed for
+                45 minutes, so an outage might not power this host off. Run doctor on hpm.
