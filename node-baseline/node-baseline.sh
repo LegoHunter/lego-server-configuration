@@ -25,6 +25,11 @@ role_of() {
 	esac
 }
 
+# Stopgap until every node runs containerd 2.3.8 or later (see README.md): the file sets this
+# switch to 0 so that the kernel stops stacking "unconfined" onto each container's AppArmor profile.
+APPARMOR_SYSCTL_FILE=/etc/sysctl.d/90-apparmor-containerd-signals.conf
+APPARMOR_SYSCTL_KEY=kernel.apparmor_restrict_unprivileged_unconfined
+
 # Managed files: name|roles|local file|remote path|owner:group|mode
 FILES="kubelet-graceful-shutdown|server agent|kubelet-50-graceful-shutdown.conf|/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-graceful-shutdown.conf|root:root|600
 logind-inhibit-delay|server agent|logind-zz-kubelet-graceful-shutdown.conf|/etc/systemd/logind.conf.d/zz-kubelet-graceful-shutdown.conf|root:root|644
@@ -32,7 +37,8 @@ macb-workaround-unit|admin server agent|rpi5-macb-workaround.service|/etc/system
 net-watchdog-script|admin server agent|rpi5-net-watchdog.sh|/usr/local/sbin/rpi5-net-watchdog|root:root|755
 net-watchdog-service|admin server agent|rpi5-net-watchdog.service|/etc/systemd/system/rpi5-net-watchdog.service|root:root|644
 net-watchdog-timer|admin server agent|rpi5-net-watchdog.timer|/etc/systemd/system/rpi5-net-watchdog.timer|root:root|644
-hpm-node-sudoers|admin server agent|hpm-node.sudoers|/etc/sudoers.d/90-hpm-node|root:root|440"
+hpm-node-sudoers|admin server agent|hpm-node.sudoers|/etc/sudoers.d/90-hpm-node|root:root|440
+apparmor-containerd-signals|server agent|sysctl-90-apparmor-containerd-signals.conf|$APPARMOR_SYSCTL_FILE|root:root|644"
 UNITS="rpi5-macb-workaround.service rpi5-net-watchdog.timer"
 LEGACY_UNITS="raspberry-pi-macb-workaround.service"
 HPM_HOME=/var/lib/hpm-node
@@ -59,6 +65,7 @@ for p in $paths $HPM_HOME/.ssh/authorized_keys; do
 done
 for u in $UNITS $LEGACY_UNITS; do e=\$(systemctl is-enabled \$u 2>/dev/null | head -1); case \"\$e\" in ''|not-found) e=absent ;; esac; echo \"unit|\$u|\$e|\$(systemctl is-active \$u 2>/dev/null | head -1)\"; done
 echo \"user|\$(getent passwd hpm-node | cut -d: -f6,7)|\$(sudo -n passwd -S hpm-node 2>/dev/null | awk '{print \$2}')\"
+echo \"apparmor|\$(sysctl -n $APPARMOR_SYSCTL_KEY 2>/dev/null)\"
 echo \"logind|\$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager InhibitDelayMaxUSec 2>/dev/null)\"
 echo \"offload|\$(ethtool -k eth0 2>/dev/null | grep -E '^(tcp-segmentation-offload|scatter-gather):' | awk '{print \$2}' | tr '\n' ' ')\""
 }
@@ -89,6 +96,8 @@ check_host() {
 	if [ "$role" != admin ]; then
 		line=$(grep '^logind|' <<< "$out")
 		if [ "$line" = "logind|t 360000000" ]; then echo "  ok     logind InhibitDelayMaxSec in effect (360 s)"; else echo "  DRIFT  logind inhibit delay not in effect (${line#logind|})"; drift=$((drift + 1)); fi
+		line=$(grep '^apparmor|' <<< "$out")
+		if [ "$line" = "apparmor|0" ]; then echo "  ok     $APPARMOR_SYSCTL_KEY in effect (0)"; else echo "  DRIFT  $APPARMOR_SYSCTL_KEY not in effect (${line#apparmor|})"; drift=$((drift + 1)); fi
 	fi
 	line=$(grep '^user|' <<< "$out")
 	if [ "$line" = "user|$HPM_HOME:/bin/bash|L" ]; then echo "  ok     hpm-node account (locked password)"; else echo "  DRIFT  hpm-node account (${line#user|})"; drift=$((drift + 1)); fi
@@ -169,6 +178,10 @@ do_apply() {
 			echo "  reload systemd-logind (HUP) so the inhibit delay takes effect"
 			[ $execute = 1 ] && rsh "$host" "sudo -n systemctl kill -s HUP systemd-logind" ;;
 		esac
+		if [ "$role" != admin ] && ! grep -q '^apparmor|0$' <<< "$out"; then
+			echo "  load $APPARMOR_SYSCTL_FILE (sysctl -p); containers that are already running keep their AppArmor label until their pod is re-created"
+			[ $execute = 1 ] && rsh "$host" "sudo -n sysctl -q -p $APPARMOR_SYSCTL_FILE"
+		fi
 		case " $changed " in *" kubelet-graceful-shutdown "*)
 			echo "  NOTE: the kubelet drop-in takes effect only after the k3s unit restarts (restarting it disturbs this node's pods); reboot the node when convenient" ;;
 		esac
