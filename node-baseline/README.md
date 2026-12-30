@@ -35,6 +35,7 @@ logging in as an account with passwordless sudo (`sysadmin`).
 | `rpi5-macb-workaround.service` (`ethtool tso off sg off`) | all | Reduces the Pi 5 `macb` Ethernet TX stall. Replaces rasppi5-01's older `raspberry-pi-macb-workaround.service` |
 | `rpi5-net-watchdog` (script, service, 30 s timer) | all | Recovers from the TX stall when it happens anyway (below) |
 | `hpm-node` account, `/etc/sudoers.d/90-hpm-node`, `authorized_keys` | all | homelab-power-manager's poweroff identity: a locked system account whose only sudo right is `/usr/bin/systemctl poweroff`, reachable only with HPM's key from the hpm host (10.0.1.71), with no forwarding or pty |
+| `sysctl.d/90-apparmor-containerd-signals.conf` (`kernel.apparmor_restrict_unprivileged_unconfined = 0`) | k3s nodes 02–10 | Stopgap: stops AppArmor from refusing signals inside containers (below) |
 
 `files/hpm-node.pub` is HPM's **public** key, generated on the hpm host. Until
 it is committed, `check` and `apply` skip `authorized_keys`.
@@ -61,3 +62,25 @@ Every 30 s the watchdog pings the gateway and three peers (10.0.2.1, .51, .52,
 Logs: `journalctl -t rpi5-net-watchdog`. To test the decision logic without
 touching the network, run the script with `DRY_RUN=1` and the
 `CARRIER_FILE`/`UPTIME_FILE`/`STATE_DIR`/`STAMP_DIR`/`PING` overrides.
+
+## AppArmor and signals inside containers (stopgap)
+
+Since kernel `7.0.0-1024-raspi` (on the nodes since late December 2026), Ubuntu's default
+`kernel.apparmor_restrict_unprivileged_unconfined = 1` makes the kernel give every container
+process the stacked AppArmor label `cri-containerd.apparmor.d//&unconfined`. The default profile of
+containerd 2.2 allows signals only to the plain name, so a signal from one process or thread of a
+container to another one of the same container is refused (containerd issue 14485). The GitHub
+runner pods crashed on it and deploy jobs failed.
+
+The file sets the switch to 0, which stops the stacking. It was put on the nine k3s nodes by hand
+on 2026-12-30 and is managed here since then.
+
+- A container keeps the label it started with. After the value changes on a node, pods that were
+  already running are refused signals until they are re-created.
+- To see whether a node is affected: `sudo journalctl -k | grep 'apparmor="DENIED" operation="signal"'`,
+  with `peer="cri-containerd.apparmor.d//&unconfined"` in the line.
+- **Remove it when every node runs containerd 2.3.8 or later** (k3s v1.36.8+k3s1 or later), whose
+  profile has the rule for the stacked label. containerd loads its default profile only when no
+  profile of that name is loaded, so restart each node after the k3s upgrade before the file goes.
+  Then take the entry out of `node-baseline.sh` and delete the file on the nodes; the script does
+  not remove files.
