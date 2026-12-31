@@ -34,7 +34,7 @@ template:
       - name: runner
         # Same image as arc-runner (built from ../Dockerfile). Keep both values files on the same
         # tag; .github/workflows/arc-runner-image.yml checks that they match.
-        image: quay.io/tvattima/arc-runner-arm64:k8s-v9
+        image: quay.io/tvattima/arc-runner-arm64:k8s-v10
         command: ["/home/runner/run.sh"]
         env:
           # Runs before every job; a non-zero exit fails the job before its first step.

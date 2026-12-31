@@ -15,8 +15,8 @@
 # GitHub deprecates old runner versions every few months. Deploy jobs then stay queued while ARC
 # runners show the state "Outdated". To fix: bump the actions-runner version here, bump the tag in
 # helm/arc-runner-values.yaml, push, and run the helm upgrade from README.md.
-FROM registry.k8s.io/kubectl:v1.32.8 AS kubectl
+FROM registry.k8s.io/kubectl:v1.36.8 AS kubectl
 
-FROM ghcr.io/actions/actions-runner:2.338.2
+FROM ghcr.io/actions/actions-runner:2.339.1
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --chmod=0755 hooks/prod-job-guard.sh /opt/lcms/hooks/prod-job-guard.sh
