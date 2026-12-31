@@ -1,13 +1,13 @@
 # k3s: version, upgrade and join token
 
 How the k3s cluster is upgraded and how its join token is handled. Written from the upgrades of
-2026-12-07 (HOMELAB-191) and 2026-12-08 (HOMELAB-192). Every command that changes the cluster needs the owner's go-ahead.
+2026-12-07 (HOMELAB-191), 2026-12-08 (HOMELAB-192) and 2026-12-30 (HOMELAB-241). Every command that changes the cluster needs the owner's go-ahead.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Version | v1.35.11+k3s1 on all nine nodes (containerd 2.2.10, embedded etcd 3.6.14) |
+| Version | v1.36.8+k3s1 on all nine nodes (containerd 2.3.8, embedded etcd 3.6.17) |
 | Servers | `rasppi5-02`, `-03`, `-04`: unit `k3s.service`, started as plain `k3s server` |
 | Server config | `/etc/rancher/k3s/config.yaml` (`disable: servicelb, traefik`), `config.yaml.d/50-resolv-conf.yaml`, `config.yaml.d/60-token-file.yaml` |
 | Agents | `rasppi5-05` to `-10`: unit `k3s-node.service` (from k3s-ansible, not the install script's `k3s-agent`) |
@@ -28,6 +28,8 @@ How the k3s cluster is upgraded and how its join token is handled. Written from 
   Kubernetes changelog for the target minor.
 - Check what Redpanda supports before choosing a target: each Redpanda feature release lists a
   range of Kubernetes versions (see `../../redpanda/operator/README.md`).
+- Check what TopoLVM supports as well: each release lists three Kubernetes versions. Upgrade its
+  Helm release (`topolvm` in namespace `topolvm-system`) first when the target is not listed.
 - The Ansible playbook `k3s-maint/update-k3s-cluster.yaml` on rasppi5-01 does OS updates and
   reboots. It does not change the k3s version.
 
@@ -59,6 +61,10 @@ for h in rasppi5-08 rasppi5-09 rasppi5-07 rasppi5-05 rasppi5-06 rasppi5-10; do  
 done
 ./k3s-check.sh
 ```
+
+`k3s-node-upgrade.sh` takes a fourth argument `reboot`: the node is restarted in place of the k3s
+unit, while it is still drained. Use it when the new containerd must load a new default AppArmor
+profile, which it does only when none of that name is loaded.
 
 Check the kube-vip leader first (`kubectl -n kube-system get lease plndr-cp-lock`) and put that
 server last. The agent order takes the redpanda-dev nodes (`-07`, `-08`, `-09`) before the
@@ -121,6 +127,19 @@ Compare token files by `sha256sum` prefix only.
 
 ## History
 
+- 2026-12-30 (HOMELAB-241): v1.35.11+k3s1 → v1.36.8+k3s1, in about 30 minutes, every node
+  restarted while drained (`reboot`). Reason: containerd 2.3.8, whose default AppArmor profile
+  allows signals inside a container on kernel 7.0.0-1024-raspi (containerd issue 14485). A node
+  was Ready again 40 seconds to 3 minutes after its restart. etcd stayed on 3.6. Before it, the
+  same day: TopoLVM 0.38.1 → 0.43.0 (chart 15.7.1 → 17.4.0, same values), because 0.38.1 listed
+  Kubernetes 1.31 to 1.33 only. The new chart has no PVC webhook and no certificates of its own, and
+  the controller removed the finalizer `topolvm.io/pvc` from the 73 claims by itself. The
+  `topolvm-node` pods restart once or twice while `lvmd` on their node is replaced.
+  Until this upgrade the nodes had a file `/etc/sysctl.d/90-apparmor-containerd-signals.conf` that
+  set `kernel.apparmor_restrict_unprivileged_unconfined` to 0 as a stopgap (2026-12-30). It was
+  removed from all nine nodes on 2026-12-31, after a test with the value at 1 showed no refused
+  signal. The symptom, should it come back with another kernel or containerd: kernel log lines
+  `apparmor="DENIED" operation="signal"` with `peer="cri-containerd.apparmor.d//&unconfined"`.
 - 2026-12-08 (HOMELAB-192): v1.34.13+k3s1 → v1.35.11+k3s1 with the procedure above, in about 20
   minutes, no reboots and no pause. Reason: headroom. 1.34 is the lowest version Redpanda 26.3
   lists (1.34 to 1.37). etcd and containerd did not change version. Checked first: every node uses
