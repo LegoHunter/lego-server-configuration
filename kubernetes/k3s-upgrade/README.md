@@ -135,6 +135,11 @@ Compare token files by `sha256sum` prefix only.
   Kubernetes 1.31 to 1.33 only. The new chart has no PVC webhook and no certificates of its own, and
   the controller removed the finalizer `topolvm.io/pvc` from the 73 claims by itself. The
   `topolvm-node` pods restart once or twice while `lvmd` on their node is replaced.
+  Until this upgrade the nodes had a file `/etc/sysctl.d/90-apparmor-containerd-signals.conf` that
+  set `kernel.apparmor_restrict_unprivileged_unconfined` to 0 as a stopgap (2026-12-30). It was
+  removed from all nine nodes on 2026-12-31, after a test with the value at 1 showed no refused
+  signal. The symptom, should it come back with another kernel or containerd: kernel log lines
+  `apparmor="DENIED" operation="signal"` with `peer="cri-containerd.apparmor.d//&unconfined"`.
 - 2026-12-08 (HOMELAB-192): v1.34.13+k3s1 → v1.35.11+k3s1 with the procedure above, in about 20
   minutes, no reboots and no pause. Reason: headroom. 1.34 is the lowest version Redpanda 26.3
   lists (1.34 to 1.37). etcd and containerd did not change version. Checked first: every node uses
